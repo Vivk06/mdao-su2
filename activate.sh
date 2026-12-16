@@ -8,20 +8,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     exit 1
 fi
 
-if [ -n "${CONDA_PREFIX:-}" ]; then
-    echo "ERROR: An active conda environment ($CONDA_PREFIX) is not supported: its compilers, flags and MPI leak into the builds. Run 'conda deactivate' (until no environment is active) and re-run." >&2
-    return 1 2>/dev/null || exit 1
-fi
-
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # ── Source shared library ────────────────────────────────────────────
-source "$REPO/shell_helpers/env_common.sh"
+source "$REPO/tools/shell/env_common.sh"
 
 # A failed source leaves the helpers undefined; continuing from here would
 # half-configure the shell and still print "environment activated".
 if [ "${_ENV_COMMON_LOADED:-}" != "1" ]; then
-    echo "ERROR: failed to load $REPO/shell_helpers/env_common.sh (see the errors above)."
+    echo "ERROR: failed to load $REPO/tools/shell/env_common.sh (see the errors above)."
     echo "       The environment has NOT been activated."
     return 1 2>/dev/null || exit 1
 fi
@@ -51,7 +46,11 @@ load_env_file "$REPO/.env_local" --file-wins
 : "${SU2_PREFIX:=$SHAPEOPT_ROOT/SU2v8.5/Binaries}"
 : "${OPENMPI_PREFIX:=$SHAPEOPT_ROOT/openmpi}"
 : "${VENV_DIR:=$SHAPEOPT_ROOT/venvs/mdo}"
-export SHAPEOPT_ROOT SU2_PREFIX OPENMPI_PREFIX VENV_DIR
+: "${FEATURE_REPOS_ROOT:=$SHAPEOPT_ROOT/feature-repos}"
+: "${SU2LIVE_ROOT:=$FEATURE_REPOS_ROOT/su2live}"
+: "${SU2PLOT_ROOT:=$FEATURE_REPOS_ROOT/su2plot}"
+: "${AIRFOILMESH_ROOT:=$FEATURE_REPOS_ROOT/airfoilmesh}"
+export SHAPEOPT_ROOT SU2_PREFIX OPENMPI_PREFIX VENV_DIR FEATURE_REPOS_ROOT SU2LIVE_ROOT SU2PLOT_ROOT AIRFOILMESH_ROOT
 
 # Validate
 if [ ! -d "$SU2_PREFIX/bin" ]; then
@@ -84,10 +83,10 @@ filter_ld_library_path "$SHAPEOPT_ROOT" "$OPENMPI_PREFIX" "${IPOPT_PREFIX:-}" "$
 _ld_dropped=${#LD_LIBRARY_PATH_DROPPED[@]}
 unset LD_LIBRARY_PATH_DROPPED
 
-# Python imports only from the venv, src/ and $SU2_RUN. Every other PYTHONPATH
+# Python imports only from the venv, src/, the repository root (extensions/) and $SU2_RUN. Every other PYTHONPATH
 # entry, PYTHONHOME, and python/pip aliases from shell startup files are removed
 # for this terminal (see filter_python_path, drop_python_shims).
-filter_python_path "$REPO/src" "$SU2_PREFIX/bin"
+filter_python_path "$REPO/src" "$REPO" "$SU2_PREFIX/bin"
 drop_python_shims
 _py_dropped=$(( PYTHON_PATH_DROPPED + PYTHON_SHIMS_DROPPED ))
 unset PYTHON_PATH_DROPPED PYTHON_SHIMS_DROPPED
@@ -118,14 +117,15 @@ fi
 # Python venv (checked above)
 source "$VENV_DIR/bin/activate"
 
-# mdao_su2 is imported from the source tree, not installed; pysu2 from $SU2_RUN.
-export PYTHONPATH="$REPO/src:$SU2_RUN"
+# mdao_su2 is imported from the source tree, not installed; extensions/ from the
+# repository root; pysu2 from $SU2_RUN.
+export PYTHONPATH="$REPO/src:$REPO:$SU2_RUN"
 # Tells setup.sh that this terminal's prefixes came from .env_local, not the user.
 export MDAO_SU2_ACTIVATED_REPO="$REPO"
 
 # Matplotlib's default user cache may be read-only in managed environments.
 # Keep its writable cache with the other gitignored test baselines.
-export MPLCONFIGDIR="${MPLCONFIGDIR:-${TMPDIR:-/tmp}/mdao-su2-matplotlib}"
+export MPLCONFIGDIR="${MPLCONFIGDIR:-$REPO/tools/tests/_baselines/matplotlib}"
 mkdir -p "$MPLCONFIGDIR"
 
 # Path checks — mpirun must resolve inside $OPENMPI_PREFIX.
@@ -168,20 +168,23 @@ fi
 unset _mpirun _foreign_mpi _lib _mpi_so
 
 # ── Summary ──────────────────────────────────────────────────────────
-echo "SU2 MDO environment activated"
-echo "  REPO:           $REPO"
-echo "  SHAPEOPT_ROOT:  ${SHAPEOPT_ROOT:-<not set>}"
-echo "  SU2_PREFIX:     ${SU2_PREFIX:-<not set>}"
-echo "  SU2_RUN:        ${SU2_RUN:-<not set>}"
-echo "  OPENMPI_PREFIX: ${OPENMPI_PREFIX:-<not set>}"
-echo "  IPOPT_PREFIX:   ${IPOPT_PREFIX:-<not set>}"
-echo "  VENV:           $VENV_DIR"
-echo "  Python:         $(python3 --version 2>/dev/null) at $(command -v python3 2>/dev/null)"
-echo "  PYTHONPATH:     $PYTHONPATH"
+# One line by default; MDAO_SU2_VERBOSE=1 prints every resolved path.
+echo "SU2 MDO environment activated (venv $VENV_DIR; MDAO_SU2_VERBOSE=1 for paths)"
+if [ "${MDAO_SU2_VERBOSE:-0}" = "1" ]; then
+    echo "  REPO:           $REPO"
+    echo "  SHAPEOPT_ROOT:  ${SHAPEOPT_ROOT:-<not set>}"
+    echo "  SU2_PREFIX:     ${SU2_PREFIX:-<not set>}"
+    echo "  SU2_RUN:        ${SU2_RUN:-<not set>}"
+    echo "  OPENMPI_PREFIX: ${OPENMPI_PREFIX:-<not set>}"
+    echo "  IPOPT_PREFIX:   ${IPOPT_PREFIX:-<not set>}"
+    echo "  VENV:           $VENV_DIR"
+    echo "  Python:         $(python3 --version 2>/dev/null) at $(command -v python3 2>/dev/null)"
+    echo "  PYTHONPATH:     $PYTHONPATH"
+    echo "  mpirun:         $(command -v mpirun 2>/dev/null || echo '<not found>')"
+fi
 [ "$_py_dropped" -eq 0 ] || \
-echo "                  (previous Python paths removed for this terminal; only these are used)"
+    echo "  PYTHONPATH: previous Python paths removed for this terminal; only $PYTHONPATH is used"
 [ "$_ld_dropped" -eq 0 ] || \
-echo "  LD_LIBRARY_PATH: inherited entries removed ($_ld_dropped: another MPI or replaced system libraries)"
-echo "  mpirun:         $(command -v mpirun 2>/dev/null || echo '<not found>')"
+    echo "  LD_LIBRARY_PATH: inherited entries removed ($_ld_dropped: another MPI or replaced system libraries)"
 unset -f _prepend_path
 unset _py_dropped _ld_dropped

@@ -1,0 +1,41 @@
+# ADODG Case 1 full-airfoil baseline: one primal at M = 0.85, alpha = 0.
+
+include = "parent.toml"
+
+name = "adodg1_sp"
+
+[geometry]
+ffd = "airfoil_box"
+ffd_order = "bezier"
+zspan = 0.5
+
+[geometry.ffd_box.airfoil_box]
+corners = [
+    [-0.057807345557, -0.071542526541, -0.5],
+    [-0.057807345557, 0.070992554289, -0.5],
+    [1.056146911144, -0.071542526541, -0.5],
+    [1.056146911144, 0.070992554289, -0.5],
+    [-0.057807345557, -0.071542526541, 0.5],
+    [-0.057807345557, 0.070992554289, 0.5],
+    [1.056146911144, -0.071542526541, 0.5],
+    [1.056146911144, 0.070992554289, 0.5],
+]
+counts = [11, 11, 2]
+
+[dv]
+[dv.shape]
+pattern = "ffd3d"
+direction = "y"
+link_k = true
+bound = 0.02
+scaler = "auto"
+enabled = true
+
+[constraints]
+geometry = false
+
+[constraints.thickness]
+enabled = false
+
+[execution]
+task = "run_model"

@@ -1,0 +1,137 @@
+# RAE 2822 test fixture (fd_cst8): input to the fast and solver test lanes, not a shipped case.
+
+schema_version = 1
+name = "sp_cst8_check_totals"
+
+[case]
+name = "rae2822"
+root = "tools/tests/data/rae2822"
+ndim = 2
+mesh = "input/mesh/rae2822_unstr_w192_n14k.su2"
+
+[[case.boundary]]
+markers = ["AIRFOIL"]
+bc = "heatflux"
+value = 0.0
+roles = ["design", "monitor", "plot", "deform"]
+
+[[case.boundary]]
+markers = ["FARFIELD"]
+bc = "far"
+roles = []
+
+[case.reference]
+origin_moment = [0.25, 0.0, 0.0]
+length = 1.0
+area = 1.0
+
+[case.freestream]
+temperature = 288.15
+reynolds_number = "9.0E6"
+reynolds_length = 1.0
+
+[[points]]
+id = "sp0"
+mach = 0.74
+weight = 1
+aoa_init = 2.7
+aoa_upper = 5.0
+
+[geometry]
+zspan = 0.5
+parameterization = "cst"
+dat_file = "input/geom/rae2822_surface.dat"
+n_cst = 8
+
+[dv]
+[dv.shape]
+bound = 0.1
+scaler = "auto"
+enabled = true
+
+[objective]
+expression = "wsum(drag)"
+scaler = 100.0
+
+[constraints]
+geometry = true
+
+[constraints.thickness]
+stations = [[0.35, 0.1204], [0.96, 0.005], [0.99, 0.0012]]
+enabled = true
+axes = "chord_zspan"
+n_span = 2
+n_chord = 2
+scaled = false
+te_offset = 0.05
+
+[constraints.lift]
+enabled = true
+kind = "equals"
+equals = 0.733
+scaler = 1.0
+
+[constraints.volume]
+enabled = true
+le_x = 0.01
+te_x = 0.99
+n_span = 2
+n_chord = 10
+lower = 1.0
+
+[constraints.le_radius]
+enabled = true
+le_x = 0.01
+n_span = 2
+lower = 0.8
+axis = [0.0, 1.0, 0.0]
+chord_dir = [-1.0, 0.0, 0.0]
+
+[trim]
+enabled = true
+max_iter = 6
+tol = 0.0001
+dcl_da_init = 0.11
+alpha_clip = [0.0, 5.0]
+
+[optimizer]
+name = "SLSQP"
+
+[optimizer.SLSQP]
+MAXIT = 50
+
+[verification]
+alpha_band = 0.0001
+shape_band = 0.05
+shape_step = 1e-06
+alpha_step = 0.002
+form = "central"
+step_calc = "abs"
+
+[solver]
+[solver.primal]
+iter = 10000
+mglevel = 3
+cfl_adapt = true
+conv_residual_minval = -11
+
+[solver.linear]
+error = "1E-8"
+iter = 10
+
+[solver.adjoint]
+iter = 30000
+mglevel = 0
+conv_residual_minval = -7
+
+[solver.adjoint_settings]
+relaxation_factor = 0.7
+
+[restart]
+warm_start = { primal = false, adjoint = false }
+
+[execution]
+task = "check_totals"
+
+[output]
+on_exists = "fail"

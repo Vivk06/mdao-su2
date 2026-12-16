@@ -1,0 +1,24 @@
+# ADODG Case 1 half-model baseline: one primal on the half mesh used by the HH and FFD control-point runs.
+
+include = "parent_half.toml"
+
+name = "adodg1_half_sp"
+
+[geometry]
+parameterization = "hicks_henne"
+
+[dv]
+[dv.shape]
+upper_only = true
+n_dv = 30
+distribution = "1-cos"
+bump_width = 6
+bound = 0.05
+scaler = "auto"
+enabled = true
+
+[restart]
+warm_start = { adjoint = false }
+
+[execution]
+task = "run_model"

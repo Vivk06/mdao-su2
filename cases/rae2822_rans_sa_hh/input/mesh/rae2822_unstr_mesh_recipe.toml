@@ -1,0 +1,24 @@
+# RAE 2822 FFD-box recipe; no mesh is generated from it.
+# Source: rae2822_unstr_w192_n14k.su2 (13,937 points; the v0.1.0 mesh_RAE2822_turb.su2, the SU2 tutorial mesh,
+# imported without a recorded origin, 2026-10-07) and ../geom/rae2822_surface.dat were taken in as given.
+#
+# [mesh.ffd] holds the numbers that define this case's FFD boxes. It prints the
+# [geometry.ffd_box.<name>] tables of configs/parent.toml and the task TOMLs
+# (the body-fitted ffd30cosfit lattice is hand-built and has none):
+#   python run/geometry.py build --recipe cases/rae2822_rans_sa_hh/input/mesh/rae2822_unstr_mesh_recipe.toml
+#   ... --nx 20 --name ffd20
+#   ... --nx 30 --name ffd30
+#   ... --nx 30 --spacing cosine --name ffd30cos
+
+[mesh]
+
+[mesh.ffd]
+enabled = true
+name = "ffd10"
+kind = "airfoil"
+nx = 10                          # 10x2x2 -> 18 shape DVs
+spacing = "uniform"
+zspan = 0.5                      # k planes at z = -/+ 0.5 (geometry.zspan)
+x_bounds = [-0.01, 1.01]         # bracket LE (x = 0) and TE (x = 1)
+y_bounds = [-0.08, 0.08]         # bracket the section, y in [-0.058, 0.064]
+le_te = [0.0, 1.0]               # chord for cosine-spaced interior stations

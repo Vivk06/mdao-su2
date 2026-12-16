@@ -1,0 +1,15 @@
+# E387 SA-BCM cold finite-difference check on the tutorial O-grid; the bands are stated here.
+
+include = "run_su2_standard_sa_bcm.toml"
+name = "e387_su2_standard_sa_bcm_fd"
+
+[verification]
+form = "central"
+step_calc = "abs"
+shape_step = 1e-6
+alpha_step = 1e-4
+alpha_band = 1e-4
+shape_band = 0.05
+
+[execution]
+task = "check_totals"

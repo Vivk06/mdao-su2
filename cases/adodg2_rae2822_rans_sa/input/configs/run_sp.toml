@@ -1,0 +1,50 @@
+# ADODG Case 2 baseline: trim to C_L = 0.824 at M = 0.734 (primal only).
+
+include = "parent.toml"
+
+name = "adodg2_sp"
+
+[geometry]
+ffd = "ffd10"
+zspan = 0.5
+
+[geometry.ffd_box.ffd10]
+corners = [
+    [-0.01, -0.08, -0.5],
+    [1.01, -0.08, -0.5],
+    [-0.01, 0.08, -0.5],
+    [1.01, 0.08, -0.5],
+    [-0.01, -0.08, 0.5],
+    [1.01, -0.08, 0.5],
+    [-0.01, 0.08, 0.5],
+    [1.01, 0.08, 0.5],
+]
+counts = [10, 2, 2]
+
+[dv]
+[dv.shape]
+pattern = "control_point_2d"
+bound = 0.05
+scaler = "auto"
+enabled = true
+direction = "y"
+
+[constraints]
+geometry = false
+[constraints.thickness]
+enabled = false
+[constraints.lift]
+enabled = true
+kind = "equals"
+[constraints.volume]
+enabled = false
+[constraints.le_radius]
+enabled = false
+[constraints.moment]
+enabled = false
+
+[restart]
+warm_start = { adjoint = false }
+
+[execution]
+task = "trim"

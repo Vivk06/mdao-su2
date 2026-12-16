@@ -1,0 +1,2 @@
+# SU2 mesh files are numeric data: diff them as binary so whitespace checks skip them.
+*.su2 -diff

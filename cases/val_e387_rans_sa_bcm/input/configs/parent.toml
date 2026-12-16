@@ -1,0 +1,92 @@
+# Eppler E387 airfoil, RANS-SA with the BCM transition correction.
+# Mesh sources are in input/mesh/e387_unstr_mesh_recipe.toml. No derivative status is claimed for this physics profile.
+
+schema_version = 1
+
+[case]
+name = "val_e387_rans_sa_bcm"
+root = "cases/val_e387_rans_sa_bcm"
+ndim = 2
+mesh = "input/mesh/e387_ogrid_w824_n147k.su2"
+
+[case.physics]
+kind = "rans_sa"
+
+[[case.boundary]]
+markers = ["Airfoil"]
+bc = "heatflux"
+value = 0.0
+roles = ["design", "monitor", "plot", "deform"]
+
+[[case.boundary]]
+markers = ["Farfield"]
+bc = "far"
+roles = []
+
+[case.reference]
+origin_moment = [0.25, 0.0, 0.0]
+length = 1.0
+area = 0.0
+
+[case.freestream]
+temperature = 288.15
+reynolds_number = "200000.0"
+reynolds_length = 1.0
+dimensionalization = "FREESTREAM_VEL_EQ_MACH"
+
+[[points]]
+id = "e387_sa_bcm_ct"
+mach = 0.06
+weight = 1.0
+aoa_init = 2.0
+aoa_lower = 0.0
+aoa_upper = 5.0
+alpha = "design"
+
+[geometry]
+parameterization = "cst"
+dat_file = "input/geom/e387_surface.dat"
+n_cst = 8
+zspan = 0.5
+
+[dv.shape]
+enabled = true
+bound = 0.05
+scaler = "auto"
+
+[objective]
+expression = "wsum(drag)"
+scaler = 100.0
+
+[trim]
+enabled = true
+max_iter = 6
+tol = 1e-4
+dcl_da_init = 0.11
+alpha_clip = [0.0, 5.0]
+
+[solver.primal]
+iter = 100000
+mglevel = 0
+conv_residual_minval = -14
+
+[solver.numerics]
+num_method_grad = "GREEN_GAUSS"
+cfl_number = 1.0
+conv_method_flow = "ROE"
+muscl_flow = "YES"
+slope_limiter_flow = "VENKATAKRISHNAN"
+venkat_limiter_coeff = 0.05
+conv_method_turb = "SCALAR_UPWIND"
+muscl_turb = "NO"
+slope_limiter_turb = "NONE"
+time_discre_turb = "EULER_IMPLICIT"
+
+[restart]
+warm_start = { primal = false, adjoint = false }
+
+[execution]
+task = "run_model"
+
+[output]
+on_exists = "fail"

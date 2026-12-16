@@ -1,0 +1,57 @@
+# Synthetic fixture for the polar task's time-domain (URANS) cfg path. The values are
+# chosen for the unit test only and are not a validated unsteady setting for any case.
+
+include = "parent.toml"
+
+name = "polar_urans_fixture"
+
+[[points]]
+id = "sweep"
+mach = 0.6
+weight = 1
+aoa_init = 2.0
+aoa_upper = 12.0
+alpha = "fixed"
+
+[objective]
+expression = "wsum(drag)"
+scaler = 1.0
+
+[constraints]
+geometry = false
+[constraints.thickness]
+enabled = false
+[constraints.lift]
+enabled = false
+
+[trim]
+enabled = false
+
+[polar]
+enabled = true
+alpha = [2.0, 6.0, 10.0]
+cl_band = 0.01
+run_urans = true
+urans_max_angles = 1
+urans_min_cycles = 2
+mach_floor = 0.6
+
+[polar.urans]
+TIME_MARCHING = "DUAL_TIME_STEPPING-2ND_ORDER"
+TIME_STEP = 0.01
+INNER_ITER = 40
+TIME_ITER = 1201
+MGLEVEL = 1
+CFL_ADAPT = false
+CFL_NUMBER = 12.0
+CONV_RESIDUAL_MINVAL = -7
+RESTART_ITER = 2
+WINDOW_START_ITER = 600
+WINDOW_FUNCTION = "HANN_SQUARE"
+OUTPUT_WRT_FREQ = 200
+
+[restart]
+warm_start = { primal = true, adjoint = false }
+
+[execution]
+task = "polar"

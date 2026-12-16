@@ -1,0 +1,18 @@
+# ADODG Case 2, Hicks-Henne, even distribution, 20 bumps per surface.
+
+include = "parent.toml"
+
+name = "adodg2_hh_even_opt"
+
+[geometry]
+parameterization = "hicks_henne"
+
+[dv]
+[dv.shape]
+upper_only = false
+n_dv = 20
+distribution = "even"
+bump_width = 3
+bound = 0.05
+scaler = 500.0
+enabled = true

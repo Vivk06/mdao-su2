@@ -2,31 +2,49 @@
 __pycache__/
 *.py[cod]
 *.egg-info/
+*.egg
 build/
 dist/
 
 # Created by setup.sh
 venv/
 .env_local
+# Installer logs written under the checkout
+/logs/
 
-# Run output: every run writes under its case's output directory by default
+# Run output: every run writes under its case's output directory.
 cases/*/output/
+tools/tests/data/*/output/
+# OpenMDAO report directories from direct local invocations.
+/*_out/
+/su2_workdir/
 
-# Solver output written outside a run directory
-*.vtu
-*.vtk
-*.szplt
-*.plt
-restart_*.dat
-solution_*.dat
-history*.csv
-history*.dat
-surface_*.csv
-forces_breakdown.dat
-flow.meta
-*.hst
-*.npy
-*_out/
+# SU2-native tutorial scripts run in their package directory.
+cases/su2_native/*/opt.log
+cases/su2_native/*/history*.csv
+cases/su2_native/*/history*.dat
+cases/su2_native/*/restart_*.dat
+cases/su2_native/*/solution_*.dat
+cases/su2_native/*/surface_*.csv
+cases/su2_native/*/forces_breakdown.dat
+cases/su2_native/*/flow.meta
+cases/su2_native/*/*.vtu
+cases/su2_native/*/*.vtk
+cases/su2_native/*/*.szplt
+cases/su2_native/*/*.plt
+cases/su2_native/*/*.hst
+cases/su2_native/*/DESIGNS/
+
+# Gmsh intermediates and local mesh views; admitted .su2 meshes are tracked.
+cases/*/input/mesh/*.msh
+cases/*/input/mesh/viewing/
+
+# Test baselines written by local comparison runs
+tools/tests/_baselines/
+
+# Test and lint caches
+.pytest_cache/
+.ruff_cache/
 
 # LaTeX build files
 *.aux
@@ -36,7 +54,10 @@ flow.meta
 *.toc
 
 # Editor and OS files
+.vscode/
+.idea/
 *.swp
 *.swo
 *~
 .DS_Store
+Thumbs.db

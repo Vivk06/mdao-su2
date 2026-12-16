@@ -1,0 +1,36 @@
+# ADODG Case 1 half-model parent (Hicks-Henne and FFD control-point methods).
+# The paper solves Case 1 on the upper half: a y = 0 symmetry plane replaces the lower
+# surface, design variables move outward only, and half the reference area reports
+# complete-airfoil coefficients. The LE and TE wall nodes are pinned on y = 0.
+
+include = "parent.toml"
+
+[case]
+mesh = "input/mesh/naca0012_unstr_w129_n13k_half.su2"
+
+[[case.boundary]]
+markers = ["airfoil"]
+bc = "euler"
+roles = ["design", "monitor", "plot", "deform"]
+
+[[case.boundary]]
+markers = ["farfield"]
+bc = "far"
+roles = []
+
+[[case.boundary]]
+markers = ["symmetry"]
+bc = "sym"
+roles = ["deform"]
+
+[case.reference]
+area = 0.5
+
+[geometry]
+pin_symmetry = true
+
+[constraints]
+geometry = false
+
+[constraints.thickness]
+enabled = false

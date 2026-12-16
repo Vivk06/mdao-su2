@@ -1,0 +1,75 @@
+# airfoilmesh recipe for the NLF(1)-0416 SA-BCM runs: extract the tutorial wall, then the mesh2d w566-w1132 family.
+# Levels scale in-plane sizes, first cell and (growth - 1) by sqrt(2) per level.
+# Generate a candidate: airfoilmesh generate --recipe cases/nlf0416_rans_sa_bcm/input/mesh/nlf0416_unstr_mesh_recipe.toml --level <L> --output-dir /tmp/<case>_<L>_mesh
+# Source: nlf0416_grid_w768_n153k.su2 (imported) is the su2code/Tutorials Langtry_and_Menter/NLF mesh (grid.su2; upstream
+# commit and license not identified, taken in at intake 2026-09-24); the w566-w1132 meshes and surfaces were generated
+# from it by the v0.1.0 recipe with these settings (the v0.1.0 mesh2d_l1-l3 files under contract names).
+
+[mesh]
+
+[mesh.outputs]
+airfoil = "nlf0416"
+extract = "../geom/{airfoil}_surface.dat"
+surface = "../geom/{airfoil}_surface_{level}.dat"
+mesh = "{airfoil}_{topology}_{level}_n{nodes}.su2"
+
+[mesh.extract]
+enabled = true
+mesh = "nlf0416_grid_w768_n153k.su2"
+markers = ["upper", "lower"]
+
+[mesh.airfoil]
+enabled = true
+source = "../geom/nlf0416_surface.dat"
+spacing = "polynomial"
+te = "keep"
+
+[mesh.airfoil.levels.w566]
+n_points = 567
+
+[mesh.airfoil.levels.w800]
+n_points = 801
+
+[mesh.airfoil.levels.w1132]
+n_points = 1133
+
+# BL block 0.03 c at every level. Gmsh can return another mesh for the same input,
+# so inspect the report and hash of every generated file before admitting it.
+[mesh.mesh2d]
+enabled = true
+bl_thickness = 0.03
+fan_angle_deg = 60.0
+fan_elements = 7
+farfield_radius = 100.0
+farfield_meshsize = 10.0
+wall_meshsize = 0.0
+wall_marker = "Airfoil"
+farfield_marker = "Farfield"
+farfield_center = [0.5, 0.0]
+
+# Numeric admission limits are not set; airfoilmesh reports measurements for human review.
+# The v0.1.0 recipe gated these meshes at:
+# min_first_cell_height_ratio = 0.5
+# max_first_cell_height_ratio = 2.0
+# min_bl_thickness_ratio = 0.5
+# max_bl_thickness_ratio = 2.0
+# max_skewness = 0.80
+# max_aspect_ratio_p99 = 1000.0
+
+[mesh.mesh2d.levels.w566]
+first_cell_height = 7.07e-6
+growth_ratio = 1.1414
+near_meshsize = 0.00566
+far_growth_slope = 0.0707
+
+[mesh.mesh2d.levels.w800]
+first_cell_height = 5.0e-6
+growth_ratio = 1.1
+near_meshsize = 0.004
+far_growth_slope = 0.05
+
+[mesh.mesh2d.levels.w1132]
+first_cell_height = 3.54e-6
+growth_ratio = 1.0707
+near_meshsize = 0.00283
+far_growth_slope = 0.0354

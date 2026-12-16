@@ -1,0 +1,33 @@
+# ADODG Case 1, FFD thickness method on the half model; same 9-variable box as opt_ffd_thickness.toml.
+
+include = "parent_half.toml"
+
+name = "adodg1_ffd_thickness_half_opt"
+
+[geometry]
+ffd = "airfoil_box"
+ffd_order = "bezier"
+zspan = 0.5
+
+[geometry.ffd_box.airfoil_box]
+corners = [
+    [-0.0001, -0.0601, -0.5],
+    [1.0001, -0.0601, -0.5],
+    [-0.0001, 0.0601, -0.5],
+    [1.0001, 0.0601, -0.5],
+    [-0.0001, -0.0601, 0.5],
+    [1.0001, -0.0601, 0.5],
+    [-0.0001, 0.0601, 0.5],
+    [1.0001, 0.0601, 0.5],
+]
+counts = [11, 2, 2]
+
+[dv]
+[dv.shape]
+pattern = "thickness2d"
+direction = "y"
+freeze_i = [0, -1]
+outward_only = true
+bound = 0.1
+enabled = true
+scaler = 50.0

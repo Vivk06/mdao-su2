@@ -1,0 +1,14 @@
+# ADODG Case 3 zero-incidence primal with JST k4 = 0.02 (sensitivity of the zero-lift drag to the dissipation coefficient).
+
+schema_version = 1
+include = "run_alpha0_sp.toml"
+name = "adodg3_alpha0_le_exact"
+
+[case]
+mesh = "input/mesh/naca0012_tet_w40k_n241k.su2"
+
+[solver.numerics]
+jst_sensor_coeff = "( 0.5, 0.02 )"
+
+[output]
+run_id = "jst_k4_002_alpha0_le_exact"

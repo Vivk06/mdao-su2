@@ -1,0 +1,35 @@
+# E387 SA-BCM primal on the imported SU2 tutorial O-grid.
+
+include = "parent.toml"
+name = "e387_su2_standard_sa_bcm"
+
+[case.physics]
+turbulence_intensity = 0.001
+
+[case.physics.turbulence]
+model = "SA"
+options = ["BCM"]
+
+[case.physics.transition]
+model = "NONE"
+
+[solver.linear]
+solver = "FGMRES"
+prec = "ILU"
+error = "1E-4"
+iter = 10
+
+[solver.adjoint]
+iter = 100000
+mglevel = 0
+conv_residual_minval = -8
+
+[solver.adjoint_settings]
+relaxation_factor = 0.6
+frozen_visc_disc = false
+
+[restart]
+warm_start = { adjoint = false }
+
+[execution]
+task = "run_model"

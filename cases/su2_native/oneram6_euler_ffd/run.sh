@@ -3,8 +3,13 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-SU2_RUN="${SU2_RUN:-${SU2_PREFIX:-$HOME/Shape_Optimisation/SU2v8.5/Binaries}/bin}"
-OPENMPI_LIB="${OPENMPI_LIB:-${OPENMPI_PREFIX:-$HOME/Shape_Optimisation/openmpi}/lib}"
+# SU2_PREFIX and OPENMPI_PREFIX come from `source activate.sh`; SU2_RUN and OPENMPI_LIB override them.
+if [ -z "${SU2_RUN:-}" ] && [ -z "${SU2_PREFIX:-}" ]; then
+    echo "ERROR: set SU2_RUN, or run 'source activate.sh' from the repository root first"
+    exit 1
+fi
+SU2_RUN="${SU2_RUN:-$SU2_PREFIX/bin}"
+OPENMPI_LIB="${OPENMPI_LIB:-${OPENMPI_PREFIX:+$OPENMPI_PREFIX/lib}}"
 
 export SU2_RUN
 export PATH=$SU2_RUN:$PATH
@@ -14,8 +19,8 @@ if [ -n "$OPENMPI_LIB" ]; then
 fi
 
 if [ ! -f mesh_ONERAM6_inv_FFD.su2 ]; then
-    echo "ERROR: mesh_ONERAM6_inv_FFD.su2 not found here -- run ./stage.sh first"
-    echo "       (inside the repo checkout) or copy the mesh in manually."
+    echo "ERROR: mesh_ONERAM6_inv_FFD.su2 not found here -- the mesh ships with this package"
+    echo "       (restore it from the repository checkout)."
     exit 1
 fi
 

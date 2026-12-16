@@ -1,0 +1,36 @@
+# ADODG Case 1, FFD control-point method on the half model; 11-column box of the paper's Table 3.
+# Only the upper row moves, outward only; end columns are frozen. 9 free variables.
+
+include = "parent_half.toml"
+
+name = "adodg1_ffd_cp_opt"
+
+[geometry]
+ffd = "airfoil_box"
+ffd_order = "bezier"
+zspan = 0.5
+
+[geometry.ffd_box.airfoil_box]
+corners = [
+    [-0.001, -0.2, -0.5],
+    [1.001, -0.2, -0.5],
+    [-0.001, 0.2, -0.5],
+    [1.001, 0.2, -0.5],
+    [-0.001, -0.2, 0.5],
+    [1.001, -0.2, 0.5],
+    [-0.001, 0.2, 0.5],
+    [1.001, 0.2, 0.5],
+]
+counts = [11, 2, 2]
+
+[dv]
+[dv.shape]
+pattern = "ffd3d"
+direction = "y"
+link_k = true
+freeze_i = [0, -1]
+freeze_j = [0]
+outward_only = true
+bound = 0.1
+enabled = true
+scaler = "auto"

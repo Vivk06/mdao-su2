@@ -1,0 +1,96 @@
+# E387 SA-BCM primal with JST convection on the generated w800 unstructured mesh, CST geometry.
+
+schema_version = 1
+include = "parent.toml"
+name = "e387_jst_sa_bcm"
+
+[case]
+mesh = "input/mesh/e387_unstr_w800_n98k.su2"
+
+[case.freestream]
+reynolds_number = "4.0E6"
+
+[case.physics]
+turbulence_intensity = 0.001
+
+[case.physics.turbulence]
+model = "SA"
+options = ["BCM"]
+
+[case.physics.transition]
+model = "NONE"
+
+[[points]]
+id = "e387_m055_a2"
+mach = 0.55
+weight = 1.0
+aoa_init = 2.0
+aoa_lower = 0.0
+aoa_upper = 5.0
+alpha = "design"
+
+[geometry]
+parameterization = "cst"
+dat_file = "input/geom/e387_surface_w800.dat"
+n_cst = 8
+zspan = 0.5
+
+[dv.shape]
+enabled = true
+bound = 0.05
+scaler = "auto"
+
+[objective]
+expression = "wsum(drag)"
+scaler = 100.0
+
+[trim]
+enabled = true
+max_iter = 6
+tol = 1e-4
+dcl_da_init = 0.131
+alpha_clip = [0.0, 5.0]
+
+[solver.primal]
+iter = 40000
+mglevel = 2
+cfl_adapt = true
+conv_residual_minval = -11
+
+[solver.numerics]
+num_method_grad = "WEIGHTED_LEAST_SQUARES"
+cfl_number = 10.0
+conv_method_flow = "JST"
+jst_sensor_coeff = "( 0.5, 0.02 )"
+muscl_flow = "NO"
+slope_limiter_flow = "NONE"
+venkat_limiter_coeff = 0.03
+time_discre_flow = "EULER_IMPLICIT"
+conv_method_turb = "SCALAR_UPWIND"
+muscl_turb = "NO"
+slope_limiter_turb = "NONE"
+time_discre_turb = "EULER_IMPLICIT"
+
+[solver.linear]
+solver = "FGMRES"
+prec = "ILU"
+error = "1E-3"
+iter = 10
+
+[solver.adjoint]
+iter = 30000
+mglevel = 0
+conv_residual_minval = -8
+
+[solver.adjoint_settings]
+relaxation_factor = 0.7
+frozen_visc_disc = false
+
+[restart]
+warm_start = { primal = false, adjoint = false }
+
+[execution]
+task = "run_model"
+
+[output]
+on_exists = "fail"

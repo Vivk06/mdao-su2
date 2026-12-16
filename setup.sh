@@ -8,8 +8,8 @@ mapfile -d '' -t _ORIG_ENV < <(env -0)
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-source "$REPO/shell_helpers/env_common.sh"
-source "$REPO/shell_helpers/preflight.sh"
+source "$REPO/tools/shell/env_common.sh"
+source "$REPO/tools/shell/preflight.sh"
 
 # Started from a terminal with an active venv (e.g. after `source activate.sh`):
 # its python3.14 would come first on PATH and build the new venv from it.
@@ -23,34 +23,44 @@ if [ -n "${VIRTUAL_ENV:-}" ]; then
 fi
 
 # Precedence: --cli > environment > .env_local > derived from SHAPEOPT_ROOT.
-_PATH_VARS=(SHAPEOPT_ROOT VENV_DIR OPENMPI_PREFIX SU2_PREFIX SU2_SRC SU2_HOME IPOPT_PREFIX USER_PACKAGES_DIR)
+_PATH_VARS=(SHAPEOPT_ROOT VENV_DIR OPENMPI_PREFIX SU2_PREFIX SU2_SRC SU2_HOME IPOPT_PREFIX USER_PACKAGES_DIR FEATURE_REPOS_ROOT SU2LIVE_ROOT SU2PLOT_ROOT AIRFOILMESH_ROOT)
 declare -A PATH_SRC=()
 for _v in "${_PATH_VARS[@]}"; do
     [ -n "${!_v+x}" ] && PATH_SRC[$_v]="env"
 done
 
 WITH_OPENMPI=0; WITH_SU2=0; WITH_IPOPT=0; WITH_PYTHON=1
+WITH_MDOLAB_CHECKOUTS=0
+SELECT_ALL=0
+declare -A COMPONENT_CHOICE=()
 FORCE_OPENMPI=0; FORCE_SU2=0; FORCE_IPOPT=0; FORCE_PYTHON=0
 RECREATE_VENV=0
-CLEAN=0
 _DRY_RUN=0
 SKIP_VERIFY=0
 BINDINGS_ONLY=0
-JOBS_MAX=8
-JOBS=$JOBS_MAX
+JOBS=1
 _ROOT_EXPLICIT=0
 # Precedence: --python > environment > .env_local > python3.14 (set after .env_local).
 PYTHON_EXE="${PYTHON_EXE:-}"
-# ParaView's pvpython for run/plot.py's paraview_view; saved in .env_local, which
-# activate.sh exports. No default path.
-PARAVIEW_ARG=""
 OPENMPI_VERSION="${OPENMPI_VERSION:-5.0.10}"
 SU2_REF="${SU2_REF:-v8.5.0}"
+# v0.1.2 release commit; use the immutable revision even if a remote tag moves.
+SU2LIVE_REF="4e0537cb1020b85cb52acf5a845a578d11d9d0e7"
+SU2LIVE_EDITABLE=0
+# v0.1.2 VTU/VTP I/O commit; the immutable revision protects the parent pin.
+SU2PLOT_REF="136700835764b52bc38e6183cd8ad6f628b2af45"
+SU2PLOT_EDITABLE=0
+# v0.1.0 release commit; keep the parent on the verified immutable revision.
+AIRFOILMESH_REF="736833001e89cddd58d7f4c2bb35cfca5b6d6fe5"
+AIRFOILMESH_EDITABLE=0
+# MDO Lab source releases required before airfoilmesh resolves prefoil.
+PYSPLINE_REF="v1.5.4"
+PREFOIL_REF="v2.0.2"
 # Python packages pinned to the versions the verification lanes passed with
 # (2026-10-03). OpenMDAO's finite-difference order and relevance, which the
 # progress console's FD plan follows, were measured on 3.45.0.
-NUMPY_PIN="numpy==2.5.4"
-CORE_PINS=("$NUMPY_PIN" "scipy==1.18.1" "matplotlib==3.11.1")
+NUMPY_PIN="numpy==2.5.2"
+CORE_PINS=("$NUMPY_PIN" "scipy==1.18.1" "matplotlib==3.11.1" "pytest==9.1.1" "ruff==0.17.6")
 OPENMDAO_PIN="openmdao==3.45.0"
 MPHYS_PIN="mphys==2.0.0"
 GMSH_PIN="gmsh==4.15.2"
@@ -62,26 +72,30 @@ usage() {
     cat <<'EOF'
 setup.sh [OPTIONS]
 
-COMPONENTS (default: --with-python only)
-  --with-openmpi  --with-su2  --with-ipopt  --with-python  --all
-  --no-<component>                     overrides --all
+COMPONENTS (default: Python only)
+  --all                                Open MPI, Python stack and SU2; excludes IPOPT
+  --without-openmpi|python|su2         remove a component from --all (any order)
+  --with-ipopt                         explicit IPOPT opt-in
+  --with-mdolab-checkouts              clone the pinned MDOLab and MPhys sources into feature-repos
+  --with-openmpi|python|su2            compatibility aliases to add a component
 
 REBUILD
   --force[-<component>]                rebuild in place
   --recreate-venv                      [DESTRUCTIVE]
   --yes
 
-CLEANUP
-  --clean                              list setup-created paths and sizes
-  --clean --yes                        delete listed paths and this root's pip cache
-
 PATHS/VERSIONS
   --root DIR [checkout parent]         --venv DIR      --python EXE [saved, else python3.14]
-  --paraview PVPYTHON                  save ParaView's pvpython as PARAVIEW_PVPYTHON in .env_local
+  --su2live-root DIR                  local su2live checkout for editable install
+  --su2live-editable                  install the local checkout instead of the release
+  --su2plot-root DIR                  local su2plot checkout for editable install
+  --su2plot-editable                  install the local checkout instead of the release
+  --airfoilmesh-root DIR              local airfoilmesh checkout for editable install
+  --airfoilmesh-editable              install the local checkout instead of the release
   --su2-ref REF [v8.5.0]              --openmpi-version V [5.0.10]
 
 TUNING
-  --jobs N [8]                         hard cap 8; never scaled from nproc
+  --jobs N [1]                         parallel compile jobs for Open MPI, SU2 and IPOPT; at most nproc
 
 OUTPUT
   --dry-run   --skip-verify   -q/-v   -h
@@ -92,30 +106,35 @@ EOF
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --with-openmpi)   WITH_OPENMPI=1 ;;
-        --with-su2)       WITH_SU2=1 ;;
-        --with-ipopt)     WITH_IPOPT=1 ;;
-        --with-python)    WITH_PYTHON=1 ;;
-        --no-openmpi)     WITH_OPENMPI=0 ;;
-        --no-su2)         WITH_SU2=0 ;;
-        --no-ipopt)       WITH_IPOPT=0 ;;
-        --no-python)      WITH_PYTHON=0 ;;
-        --all)            WITH_OPENMPI=1; WITH_SU2=1; WITH_IPOPT=1; WITH_PYTHON=1 ;;
+        --with-openmpi)   COMPONENT_CHOICE[openmpi]=1 ;;
+        --with-su2)       COMPONENT_CHOICE[su2]=1 ;;
+        --with-ipopt)     COMPONENT_CHOICE[ipopt]=1 ;;
+        --with-mdolab-checkouts) WITH_MDOLAB_CHECKOUTS=1 ;;
+        --with-python)    COMPONENT_CHOICE[python]=1 ;;
+        --without-openmpi|--no-openmpi) COMPONENT_CHOICE[openmpi]=0 ;;
+        --without-su2|--no-su2) COMPONENT_CHOICE[su2]=0 ;;
+        --without-python|--no-python) COMPONENT_CHOICE[python]=0 ;;
+        --no-ipopt)       COMPONENT_CHOICE[ipopt]=0 ;;
+        --all)            SELECT_ALL=1 ;;
         --force)          FORCE_OPENMPI=1; FORCE_SU2=1; FORCE_IPOPT=1; FORCE_PYTHON=1 ;;
-        --force-openmpi)  FORCE_OPENMPI=1; WITH_OPENMPI=1 ;;
-        --force-su2)      FORCE_SU2=1; WITH_SU2=1 ;;
-        --force-ipopt)    FORCE_IPOPT=1; WITH_IPOPT=1 ;;
-        --force-python)   FORCE_PYTHON=1; WITH_PYTHON=1 ;;
+        --force-openmpi)  FORCE_OPENMPI=1; COMPONENT_CHOICE[openmpi]=1 ;;
+        --force-su2)      FORCE_SU2=1; COMPONENT_CHOICE[su2]=1 ;;
+        --force-ipopt)    FORCE_IPOPT=1; COMPONENT_CHOICE[ipopt]=1 ;;
+        --force-python)   FORCE_PYTHON=1; COMPONENT_CHOICE[python]=1 ;;
         --recreate-venv)  RECREATE_VENV=1 ;;
-        --clean)          CLEAN=1 ;;
         --yes)            YES=1 ;;
         --root)           shift; SHAPEOPT_ROOT="$1"; PATH_SRC[SHAPEOPT_ROOT]="cli"; _ROOT_EXPLICIT=1 ;;
         --venv)           shift; VENV_DIR="$1"; PATH_SRC[VENV_DIR]="cli" ;;
         --python)         shift; PYTHON_EXE="$1" ;;
-        --paraview)       shift; PARAVIEW_ARG="$1" ;;
+        --su2live-root)    shift; SU2LIVE_ROOT="$1"; PATH_SRC[SU2LIVE_ROOT]="cli" ;;
+        --su2live-editable) SU2LIVE_EDITABLE=1 ;;
+        --su2plot-root)    shift; SU2PLOT_ROOT="$1"; PATH_SRC[SU2PLOT_ROOT]="cli" ;;
+        --su2plot-editable) SU2PLOT_EDITABLE=1 ;;
+        --airfoilmesh-root) shift; AIRFOILMESH_ROOT="$1"; PATH_SRC[AIRFOILMESH_ROOT]="cli" ;;
+        --airfoilmesh-editable) AIRFOILMESH_EDITABLE=1 ;;
         --su2-ref)        shift; SU2_REF="$1" ;;
         --openmpi-version) shift; OPENMPI_VERSION="$1" ;;
-        --jobs)           shift; JOBS="$1" ;;
+        --jobs)           shift; JOBS="${1:-}" ;;
         --dry-run)        _DRY_RUN=1 ;;
         --skip-verify)    SKIP_VERIFY=1 ;;
         --bindings-only) BINDINGS_ONLY=1 ;;
@@ -127,14 +146,34 @@ while [ $# -gt 0 ]; do
     shift
 done
 
+if [ "$SELECT_ALL" -eq 1 ]; then
+    WITH_OPENMPI=1; WITH_PYTHON=1; WITH_SU2=1
+fi
+for _component in openmpi python su2 ipopt; do
+    if [ -n "${COMPONENT_CHOICE[$_component]+x}" ]; then
+        case "$_component" in
+            openmpi) WITH_OPENMPI=${COMPONENT_CHOICE[$_component]} ;;
+            python) WITH_PYTHON=${COMPONENT_CHOICE[$_component]} ;;
+            su2) WITH_SU2=${COMPONENT_CHOICE[$_component]} ;;
+            ipopt) WITH_IPOPT=${COMPONENT_CHOICE[$_component]} ;;
+        esac
+    fi
+done
+[ "$BINDINGS_ONLY" -eq 0 ] || [ "$WITH_PYTHON" -eq 1 ] \
+    || die "--bindings-only requires Python; remove --without-python."
+
 export _DRY_RUN
 
-# Hard cap on build parallelism.
+# Compile parallelism: serial unless --jobs asks for more, never above nproc.
 if ! [[ "$JOBS" =~ ^[0-9]+$ ]] || [ "$JOBS" -lt 1 ]; then
-    warn "--jobs must be a positive integer; using $JOBS_MAX"
-    JOBS=$JOBS_MAX
+    warn "--jobs must be a positive integer; using 1"
+    JOBS=1
 fi
-[ "$JOBS" -gt "$JOBS_MAX" ] && JOBS=$JOBS_MAX
+_NPROC="$(nproc 2>/dev/null || echo 1)"
+if [ "$JOBS" -gt "$_NPROC" ]; then
+    warn "--jobs $JOBS exceeds the $_NPROC available cores; using $_NPROC"
+    JOBS=$_NPROC
+fi
 
 # Load saved paths; re-passing the same --root must not discard them.
 parse_env_file "$REPO/.env_local"
@@ -160,7 +199,7 @@ done
 
 # --root with a new root: clear .env_local-sourced paths so they re-derive.
 if [ "$_ROOT_EXPLICIT" -eq 1 ] && [ "$SHAPEOPT_ROOT" != "$_FILE_ROOT" ]; then
-    for _v in VENV_DIR OPENMPI_PREFIX SU2_PREFIX SU2_SRC SU2_HOME IPOPT_PREFIX USER_PACKAGES_DIR; do
+    for _v in VENV_DIR OPENMPI_PREFIX SU2_PREFIX SU2_SRC SU2_HOME IPOPT_PREFIX USER_PACKAGES_DIR FEATURE_REPOS_ROOT SU2LIVE_ROOT SU2PLOT_ROOT AIRFOILMESH_ROOT; do
         case "${PATH_SRC[$_v]:-}" in
             cli|env) ;;
             *)       unset "$_v" 2>/dev/null || true; unset "PATH_SRC[$_v]" 2>/dev/null || true ;;
@@ -177,39 +216,11 @@ fi
 : "${SU2_HOME:=$SU2_PREFIX}"
 : "${IPOPT_PREFIX:=$SHAPEOPT_ROOT/coin-or/Optimise}"
 : "${USER_PACKAGES_DIR:=$SHAPEOPT_ROOT/User_Packages}"
+: "${FEATURE_REPOS_ROOT:=$SHAPEOPT_ROOT/feature-repos}"
+: "${SU2LIVE_ROOT:=$FEATURE_REPOS_ROOT/su2live}"
+: "${SU2PLOT_ROOT:=$FEATURE_REPOS_ROOT/su2plot}"
+: "${AIRFOILMESH_ROOT:=$FEATURE_REPOS_ROOT/airfoilmesh}"
 : "${PYTHON_EXE:=python3.14}"
-# Generated dependencies belong outside the checkout, including when a saved
-# path or explicit override is used. Keep .env_local as the sole repo-local
-# setup artifact.
-_repo_real="$(realpath -m -- "$REPO")"
-for _v in SHAPEOPT_ROOT VENV_DIR OPENMPI_PREFIX SU2_PREFIX SU2_SRC SU2_HOME IPOPT_PREFIX USER_PACKAGES_DIR; do
-    _path_real="$(realpath -m -- "${!_v}")"
-    case "$_path_real" in
-        "$_repo_real"|"$_repo_real"/*)
-            die "$_v=${!_v} resolves inside the checkout. Select a path outside $REPO."
-            ;;
-    esac
-done
-_root_real="$(realpath -m -- "$SHAPEOPT_ROOT")"
-for _path in "$SHAPEOPT_ROOT/logs" "$SHAPEOPT_ROOT/tmp" "$SHAPEOPT_ROOT/coin-or" "$SHAPEOPT_ROOT/SU2v8.5"; do
-    _path_real="$(realpath -m -- "$_path")"
-    case "$_path_real" in
-        "$_root_real"/*) ;;
-        *) die "Generated path $_path resolves outside the selected root $SHAPEOPT_ROOT." ;;
-    esac
-    case "$_path_real" in
-        "$_repo_real"|"$_repo_real"/*)
-            die "Generated path $_path resolves inside the checkout $REPO."
-            ;;
-    esac
-done
-unset _repo_real _root_real _path_real _path _v
-if [ -n "$PARAVIEW_ARG" ]; then
-    _pv="$(command -v "$PARAVIEW_ARG" 2>/dev/null || true)"
-    [ -n "$_pv" ] && [ -x "$_pv" ] || die "--paraview $PARAVIEW_ARG is not an executable pvpython."
-    PARAVIEW_PVPYTHON="$(readlink -f "$_pv")"
-    unset _pv
-fi
 PYTHON_EXE="$(command -v "$PYTHON_EXE" 2>/dev/null || echo "$PYTHON_EXE")"
 # A pyenv shim is a script that picks an interpreter per directory; build from,
 # and save, the interpreter it resolves to now.
@@ -227,82 +238,10 @@ if [ -n "${CONDA_PREFIX:-}" ]; then
     die "An active conda environment ($CONDA_PREFIX) is not supported: its compilers, flags and MPI leak into the builds. Run 'conda deactivate' (until no environment is active) and re-run."
 fi
 
-MANIFEST="$SHAPEOPT_ROOT/logs/mdao-su2-setup-manifest"
-PIP_CACHE="$SHAPEOPT_ROOT/tmp/pip-cache"
-export PIP_CACHE_DIR="$PIP_CACHE"
-
-# Register only new artifacts. The entry precedes the operation so an
-# interrupted download or build still appears in the next clean dry run.
-record_new() {
-    local path="$1"
-    [ "$_DRY_RUN" -eq 0 ] || return 0
-    [ ! -e "$path" ] && [ ! -L "$path" ] || return 0
-    case "$path" in *$'\n'*) die "Newline in setup path: $path" ;; esac
-    mkdir -p "$(dirname "$MANIFEST")"
-    touch "$MANIFEST"
-    grep -Fxq -- "$path" "$MANIFEST" || printf '%s\n' "$path" >> "$MANIFEST"
-}
-
-clean_target_ok() {
-    local path="$1" resolved root_real repo_real
-    [ ! -L "$path" ] || return 1
-    resolved="$(realpath -m -- "$path")"
-    root_real="$(realpath -m -- "$SHAPEOPT_ROOT")"
-    repo_real="$(realpath -m -- "$REPO")"
-    if [ "$path" = "$REPO/.env_local" ]; then
-        [ "$resolved" = "$repo_real/.env_local" ]; return
-    fi
-    case "$resolved" in "$root_real"/*) ;; *) return 1 ;; esac
-    case "$resolved" in "$repo_real"|"$repo_real"/*) return 1 ;; esac
-    case "$repo_real" in "$resolved"|"$resolved"/*) return 1 ;; esac
-    case "$path" in
-        "$VENV_DIR"|"$OPENMPI_PREFIX"|"$SU2_PREFIX"|"$SU2_SRC"|\
-        "$IPOPT_PREFIX"|"$SU2_SRC/build"|\
-        "$PIP_CACHE"|\
-        "$USER_PACKAGES_DIR/openmpi-$OPENMPI_VERSION.tar.bz2"|\
-        "$USER_PACKAGES_DIR/openmpi-$OPENMPI_VERSION"|\
-        "$SHAPEOPT_ROOT/coin-or"|"$SHAPEOPT_ROOT/coin-or/coinbrew"|\
-        "$REPO/.env_local") return 0 ;;
-    esac
-    return 1
-}
-
-if [ "$CLEAN" -eq 1 ]; then
-    [ ! -L "$MANIFEST" ] || die "Refusing symlinked setup manifest: $MANIFEST"
-    targets=()
-    if [ -f "$MANIFEST" ]; then
-        while IFS= read -r path || [ -n "$path" ]; do
-            [ -n "$path" ] || continue
-            clean_target_ok "$path" || die "Unsafe manifest path: $path"
-            targets+=("$path")
-        done < "$MANIFEST"
-    fi
-    clean_target_ok "$PIP_CACHE" || die "Unsafe pip cache path: $PIP_CACHE"
-    targets+=("$PIP_CACHE")
-    for path in "${targets[@]}"; do
-        if [ -e "$path" ]; then
-            printf '%s  %s\n' "$(du -sh -- "$path" | cut -f1)" "$path"
-        else
-            printf '0  %s (absent)\n' "$path"
-        fi
-    done
-    if [ "$YES" -eq 1 ]; then
-        for path in "${targets[@]}"; do rm -rf -- "$path"; done
-        [ ! -f "$MANIFEST" ] || rm -f -- "$MANIFEST"
-    else
-        echo 'Dry run: pass --clean --yes to delete these paths.'
-    fi
-    exit 0
-fi
-
 
 for _v in "${_PATH_VARS[@]}"; do
     [ -z "${PATH_SRC[$_v]:-}" ] && PATH_SRC[$_v]="derived"
 done
-
-# Keep compiler, pip, and source-build temporary files under the selected root.
-mkdir -p "$SHAPEOPT_ROOT/tmp"
-export TMPDIR="$SHAPEOPT_ROOT/tmp"
 
 # print_prefixes [TITLE] — resolved prefixes and their provenance.
 print_prefixes() {
@@ -331,7 +270,8 @@ echo "  Repo:            $REPO"
 echo "  Python:          $PYTHON_EXE"
 print_prefixes
 echo "  Components:      python=$(( WITH_PYTHON )) openmpi=$(( WITH_OPENMPI )) su2=$(( WITH_SU2 )) ipopt=$(( WITH_IPOPT ))"
-echo "  Jobs:            $JOBS (hard cap $JOBS_MAX)"
+echo "  Source checkouts: mdolab=$WITH_MDOLAB_CHECKOUTS"
+echo "  Jobs:            $JOBS of $_NPROC cores (--jobs N)"
 echo "  Dry-run:         $(( _DRY_RUN ))"
 [ "$_py_dropped" -eq 0 ] || \
 echo "  PYTHONPATH:      previous Python paths removed for this run; the venv is used alone"
@@ -342,58 +282,33 @@ echo ""
 # ── Preflight ──
 echo "=== Preflight checks ==="
 preflight_base
+[ "$WITH_PYTHON" -eq 0 ] && [ "$WITH_SU2" -eq 0 ] || preflight_python
 [ "$WITH_SU2" -eq 1 ] && preflight_su2
 [ "$WITH_IPOPT" -eq 1 ] && preflight_ipopt
+# Omitted dependencies must already exist; report them with the other missing
+# requirements before any component starts.
+if [ "$WITH_OPENMPI" -eq 0 ] && { [ "$WITH_PYTHON" -eq 1 ] || [ "$WITH_SU2" -eq 1 ]; }; then
+    _ALL_DEPS+=("Open MPI $OPENMPI_VERSION at $OPENMPI_PREFIX")
+    if ! preflight_existing_openmpi; then
+        _MISSING_TOOLS+=("Open MPI $OPENMPI_VERSION at $OPENMPI_PREFIX")
+        _MISSING_ADVICE+=("Run bash setup.sh --all without --without-openmpi, or export OPENMPI_PREFIX=/path/to/openmpi.")
+    fi
+fi
+if [ "$WITH_SU2" -eq 1 ] && [ "$WITH_PYTHON" -eq 0 ]; then
+    _ALL_DEPS+=("existing venv with mpi4py at $VENV_DIR")
+    if [ ! -x "$VENV_DIR/bin/python" ] || ! "$VENV_DIR/bin/python" -c 'import mpi4py' 2>/dev/null; then
+        _MISSING_TOOLS+=("existing venv with mpi4py at $VENV_DIR")
+        _MISSING_ADVICE+=("Run bash setup.sh --all without --without-python, or pass --venv /path/to/a/compatible/venv.")
+    fi
+fi
 if ! preflight_report; then
     exit 2
 fi
-# SU2's pywrapper embeds Python (meson python.dependency(embed: true)); a
-# static-only libpython fails late in the SU2 configure.
-if [ "$WITH_SU2" -eq 1 ] && command -v "$PYTHON_EXE" &>/dev/null \
-        && ! "$PYTHON_EXE" -c "import sys, sysconfig; sys.exit(not sysconfig.get_config_var('Py_ENABLE_SHARED'))" 2>/dev/null; then
-    die "$PYTHON_EXE has no shared libpython, which SU2's Python wrapper needs. With pyenv: PYTHON_CONFIGURE_OPTS=--enable-shared pyenv install <version>, then pass --python with that interpreter."
-fi
 # Native builds download Open MPI, SU2 and COIN-OR sources over HTTPS.
-if [ "$_DRY_RUN" -eq 0 ] && [ $(( WITH_OPENMPI + WITH_SU2 + WITH_IPOPT )) -gt 0 ]; then
+if [ "$_DRY_RUN" -eq 0 ] && [ $(( WITH_OPENMPI + WITH_SU2 + WITH_IPOPT + WITH_MDOLAB_CHECKOUTS )) -gt 0 ]; then
     check_https "https://github.com" || die "HTTPS certificate verification fails; see above."
 fi
 
-# Validate interpreter early — absent $PYTHON_EXE would die inside `run`.
-if [ "$WITH_PYTHON" -eq 1 ]; then
-    if ! command -v "$PYTHON_EXE" &>/dev/null; then
-        echo ""
-        echo "  Python interpreter not found: $PYTHON_EXE"
-        echo "  Install it, or point setup at one you have:"
-        echo "      bash setup.sh --python /path/to/python3.14 ..."
-        echo "  Interpreters on this machine:"
-        compgen -c 'python3' 2>/dev/null | grep -xE 'python3(\.[0-9]+)?' | sort -u -V \
-            | sed 's/^/      /' | head -10
-        die "A Python interpreter is required for --with-python."
-    fi
-    # venv/ensurepip are separate packages on Debian; without them python -m venv fails.
-    if ! "$PYTHON_EXE" -c "import venv, ensurepip" 2>/dev/null; then
-        echo ""
-        echo "  $PYTHON_EXE cannot create virtual environments (venv/ensurepip missing)."
-        _py_tag="$("$PYTHON_EXE" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>/dev/null || echo 3)"
-        echo "  Install them with:"
-        echo "      sudo apt-get install -y python${_py_tag}-venv"
-        die "python -m venv is unusable."
-    fi
-    # ABI boundary: mpi4py, petsc4py and SU2 pywrapper are compiled against 3.14.
-    _py_ver="$("$PYTHON_EXE" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])' 2>/dev/null || echo unknown)"
-    case "$_py_ver" in
-        3.14.4) : ;;
-        3.14.*) warn "Python $_py_ver — the stack is built and tested on 3.14.4." ;;
-        *)      echo ""
-                echo "  Python $_py_ver is not supported; this project requires 3.14.x."
-                echo "  mpi4py, petsc4py and SU2's pywrapper are compiled against the"
-                echo "  venv interpreter, so a different minor breaks the ABI at import."
-                echo "  Point setup at a 3.14 interpreter:"
-                echo "      bash setup.sh --python /path/to/python3.14 ..."
-                die "Python 3.14.x required (found $_py_ver)."
-                ;;
-    esac
-fi
 
 # logs/ must exist before any component block.
 mkdir -p "$SHAPEOPT_ROOT/logs"
@@ -405,7 +320,6 @@ echo ""
 # persist_env — write .env_local.
 persist_env() {
     [ "$_DRY_RUN" -eq 0 ] || return 0
-    record_new "$REPO/.env_local"
     local resolved_python
     resolved_python="$(readlink -f "$(command -v "$PYTHON_EXE" 2>/dev/null || echo "$PYTHON_EXE")")"
     write_env_file "$REPO/.env_local" \
@@ -413,6 +327,10 @@ persist_env() {
         "PYTHON_EXE=\"$resolved_python\"" \
         "VENV_DIR=\"$VENV_DIR\"" \
         "USER_PACKAGES_DIR=\"$USER_PACKAGES_DIR\"" \
+        "FEATURE_REPOS_ROOT=\"$FEATURE_REPOS_ROOT\"" \
+        "SU2LIVE_ROOT=\"$SU2LIVE_ROOT\"" \
+        "SU2PLOT_ROOT=\"$SU2PLOT_ROOT\"" \
+        "AIRFOILMESH_ROOT=\"$AIRFOILMESH_ROOT\"" \
         "OPENMPI_PREFIX=\"$OPENMPI_PREFIX\"" \
         "OPENMPI_VERSION=\"$OPENMPI_VERSION\"" \
         "SU2_PREFIX=\"$SU2_PREFIX\"" \
@@ -420,7 +338,6 @@ persist_env() {
         "SU2_HOME=\"$SU2_HOME\"" \
         "SU2_REF=\"$SU2_REF\"" \
         "IPOPT_PREFIX=\"$IPOPT_PREFIX\"" \
-        ${PARAVIEW_PVPYTHON:+"PARAVIEW_PVPYTHON=\"$PARAVIEW_PVPYTHON\""} \
         "SETUP_TIMESTAMP=\"$(date -Iseconds)\"" \
         "SETUP_REVISION=\"$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)\""
     echo "  Saved paths to $REPO/.env_local"
@@ -430,6 +347,31 @@ persist_env() {
 # `python3` found on PATH or defined as an alias.
 VENV_PY="$VENV_DIR/bin/python"
 PIP=("$VENV_PY" -m pip)
+# Progress bars only add noise to the step logs; -v keeps them.
+[ "$VERBOSE" = "1" ] || export PIP_PROGRESS_BAR=off
+PIP_PLANNED=15
+if [ "$BINDINGS_ONLY" -eq 1 ]; then
+    PIP_PLANNED=4
+elif [ "$WITH_PYTHON" -eq 1 ] && [ "$WITH_IPOPT" -eq 1 ]; then
+    PIP_PLANNED=16
+fi
+# A dry run builds nothing, so its build summaries name the planned prefix.
+INSTALLED_AT="installed at"
+[ "$_DRY_RUN" -eq 0 ] || INSTALLED_AT="to be installed at"
+
+PIP_DONE=0
+pip_progress() {
+    local status="$2"
+    if [ "$_DRY_RUN" -eq 1 ] && [ "$status" = complete ]; then status=planned; fi
+    PIP_DONE=$((PIP_DONE + 1))
+    printf '  Python packages: %3d%% (%d/%d) %s — %s\n' \
+        "$((100 * PIP_DONE / PIP_PLANNED))" "$PIP_DONE" "$PIP_PLANNED" "$1" "$status"
+}
+pip_install() {
+    local label="$1" log="$2"; shift 2
+    quiet "$SHAPEOPT_ROOT/logs/$log.log" run "${PIP[@]}" install "$@"
+    pip_progress "$label" complete
+}
 
 # venv_has PKG — is PKG importable by the venv interpreter?
 venv_has() {
@@ -521,6 +463,32 @@ ipopt_installed() {
     return 0
 }
 
+# ── Optional MDOLab source checkouts ──
+
+if [ "$WITH_MDOLAB_CHECKOUTS" -eq 1 ]; then
+    echo "=== MDOLab and MPhys source checkouts ==="
+    run mkdir -p "$FEATURE_REPOS_ROOT"
+    for _spec in \
+        "pyspline mdolab $PYSPLINE_REF" \
+        "pygeo mdolab v1.17.0" \
+        "pyoptsparse mdolab v2.16.0" \
+        "prefoil mdolab $PREFOIL_REF" \
+        "mphys OpenMDAO v2.0.0"; do
+        read -r _name _owner _tag <<< "$_spec"
+        _checkout="$FEATURE_REPOS_ROOT/$_name"
+        _source="https://github.com/$_owner/$_name.git"
+        if [ -e "$_checkout" ]; then
+            _top="$(git -C "$_checkout" rev-parse --show-toplevel 2>/dev/null || true)"
+            [ -n "$_top" ] && [ "$(readlink -f "$_top")" = "$(readlink -f "$_checkout")" ] \
+                || die "$_checkout exists but is not its own Git checkout"
+            echo "  $_name: existing checkout left untouched ($(git -C "$_checkout" remote get-url origin 2>/dev/null || echo 'no origin'))"
+        else
+            quiet "$SHAPEOPT_ROOT/logs/mdolab_${_name}.log" git clone --depth 1 --branch "$_tag" "$_source" "$_checkout"
+        fi
+    done
+    echo ""
+fi
+
 # ── Open MPI ──
 
 if [ "$WITH_OPENMPI" -eq 1 ]; then
@@ -540,7 +508,6 @@ if [ "$WITH_OPENMPI" -eq 1 ]; then
         echo "  Building Open MPI $OPENMPI_VERSION at $OPENMPI_PREFIX"
         run mkdir -p "$USER_PACKAGES_DIR"
         OMPI_TARBALL="$USER_PACKAGES_DIR/openmpi-${OPENMPI_VERSION}.tar.bz2"
-        record_new "$OMPI_TARBALL"
         OMPI_URL="https://download.open-mpi.org/release/open-mpi/v${OPENMPI_VERSION%.*}/openmpi-${OPENMPI_VERSION}.tar.bz2"
         # Reuse a cached tarball only if it is a complete archive.
         if [ -f "$OMPI_TARBALL" ] && tar tjf "$OMPI_TARBALL" &>/dev/null; then
@@ -562,41 +529,19 @@ if [ "$WITH_OPENMPI" -eq 1 ]; then
             fi
         fi
         OMPI_BUILD="$USER_PACKAGES_DIR/openmpi-${OPENMPI_VERSION}"
-        record_new "$OMPI_BUILD"
         if [ ! -d "$OMPI_BUILD" ]; then
             run tar xjf "$OMPI_TARBALL" -C "$USER_PACKAGES_DIR"
         fi
         echo "  Configuring..."
-        run_in "$OMPI_BUILD" ./configure \
+        quiet "$SHAPEOPT_ROOT/logs/openmpi_configure.log" run_in "$OMPI_BUILD" ./configure \
             --prefix="$OPENMPI_PREFIX" \
             --with-pmix=internal --with-prrte=internal \
-            --with-hwloc=internal --with-libevent=internal \
-            2>&1 | tee "$SHAPEOPT_ROOT/logs/openmpi_configure.log" | tail -5
+            --with-hwloc=internal --with-libevent=internal
         echo "  Building (jobs=$JOBS)..."
-        run_in "$OMPI_BUILD" make -j"$JOBS" \
-            2>&1 | tee "$SHAPEOPT_ROOT/logs/openmpi_build.log" | tail -3
+        quiet "$SHAPEOPT_ROOT/logs/openmpi_build.log" run_in "$OMPI_BUILD" make -j"$JOBS"
         echo "  Installing (serial)..."
-        record_new "$OPENMPI_PREFIX"
-        run_in "$OMPI_BUILD" make install \
-            2>&1 | tee "$SHAPEOPT_ROOT/logs/openmpi_install.log" | tail -3
-        echo "  Open MPI $OPENMPI_VERSION installed at $OPENMPI_PREFIX"
-    fi
-    if [ "$_DRY_RUN" -eq 0 ]; then
-        openmpi_installed || die "Open MPI install is not usable: ${_OPENMPI_SKIP_REASON:-unknown}; retaining build inputs."
-        [ ! -L "$USER_PACKAGES_DIR" ] || die "Refusing symlinked package directory cleanup: $USER_PACKAGES_DIR"
-        OMPI_TARBALL="$USER_PACKAGES_DIR/openmpi-${OPENMPI_VERSION}.tar.bz2"
-        OMPI_BUILD="$USER_PACKAGES_DIR/openmpi-${OPENMPI_VERSION}"
-        for _artifact in "$OMPI_TARBALL" "$OMPI_BUILD"; do
-            clean_target_ok "$_artifact" || die "Refusing unsafe build-artifact cleanup: $_artifact"
-            if [ -e "$_artifact" ]; then
-                rm -rf -- "$_artifact"
-                echo "  Removed temporary build input: $_artifact"
-            fi
-        done
-        if [ -d "$USER_PACKAGES_DIR" ] && rmdir -- "$USER_PACKAGES_DIR" 2>/dev/null; then
-            echo "  Removed empty package directory: $USER_PACKAGES_DIR"
-        fi
-        unset _artifact
+        quiet "$SHAPEOPT_ROOT/logs/openmpi_install.log" run_in "$OMPI_BUILD" make install
+        echo "  Open MPI $OPENMPI_VERSION $INSTALLED_AT $OPENMPI_PREFIX"
     fi
     echo ""
 fi
@@ -613,10 +558,8 @@ if [ "$WITH_IPOPT" -eq 1 ]; then
         [ "$FORCE_IPOPT" -eq 1 ] && echo "  REBUILD — --force-ipopt requested" \
                                  || echo "  NOT USABLE — ${_IPOPT_SKIP_REASON:-unknown}"
         echo "  Building IPOPT at $IPOPT_PREFIX"
-        record_new "$SHAPEOPT_ROOT/coin-or"
         run mkdir -p "$SHAPEOPT_ROOT/coin-or"
         COINBREW="$SHAPEOPT_ROOT/coin-or/coinbrew"
-        record_new "$COINBREW"
         COINBREW_URL="https://raw.githubusercontent.com/coin-or/coinbrew/master/coinbrew"
         # An interrupted or failed download leaves an empty file; fetch again.
         if [ ! -s "$COINBREW" ]; then
@@ -636,13 +579,11 @@ if [ "$WITH_IPOPT" -eq 1 ]; then
         fi
         run chmod u+x "$COINBREW"
         echo "  Fetching Ipopt..."
-        run_in "$SHAPEOPT_ROOT/coin-or" "$COINBREW" fetch Ipopt --no-prompt
+        quiet "$SHAPEOPT_ROOT/logs/ipopt_fetch.log" run_in "$SHAPEOPT_ROOT/coin-or" "$COINBREW" fetch Ipopt --no-prompt
         echo "  Building (jobs=$JOBS); full output in $SHAPEOPT_ROOT/logs/ipopt.log ..."
-        record_new "$IPOPT_PREFIX"
-        run_in "$SHAPEOPT_ROOT/coin-or" "$COINBREW" build Ipopt \
-            --prefix="$IPOPT_PREFIX" --no-prompt -j "$JOBS" --test \
-            2>&1 | tee "$SHAPEOPT_ROOT/logs/ipopt.log" | tail -5
-        echo "  IPOPT installed at $IPOPT_PREFIX"
+        quiet "$SHAPEOPT_ROOT/logs/ipopt.log" run_in "$SHAPEOPT_ROOT/coin-or" "$COINBREW" build Ipopt \
+            --prefix="$IPOPT_PREFIX" --no-prompt -j "$JOBS" --test
+        echo "  IPOPT $INSTALLED_AT $IPOPT_PREFIX"
     fi
     echo ""
 fi
@@ -709,13 +650,12 @@ if [ "$WITH_PYTHON" -eq 1 ]; then
         fi
         echo "  Venv exists — activating."
     else
-        record_new "$VENV_DIR"
         run "$PYTHON_EXE" -m venv "$VENV_DIR"
     fi
     if [ "$_DRY_RUN" -eq 0 ]; then
         source "$VENV_DIR/bin/activate"
     fi
-    run "${PIP[@]}" install --no-cache-dir -q --upgrade pip setuptools wheel
+    pip_install 'pip, setuptools, wheel' python_bootstrap --no-cache-dir -q --upgrade pip setuptools wheel
     echo "  Python: $("$VENV_PY" --version 2>/dev/null) at $VENV_PY"
     echo ""
 
@@ -724,12 +664,16 @@ if [ "$WITH_PYTHON" -eq 1 ]; then
     echo "  OPENMPI_PREFIX:  $OPENMPI_PREFIX  (${PATH_SRC[OPENMPI_PREFIX]:-derived})"
     echo "  Interpreter:     $VENV_PY"
     _MPI_LIBDIR="${_OPENMPI_LIBDIR:-$OPENMPI_PREFIX/lib}"
-    [ -x "$OPENMPI_PREFIX/bin/mpicc" ] || die "No mpicc at $OPENMPI_PREFIX/bin/mpicc"
-    [ -x "$OPENMPI_PREFIX/bin/mpicxx" ] || die "No mpicxx at $OPENMPI_PREFIX/bin/mpicxx"
-    [ -x "$OPENMPI_PREFIX/bin/mpifort" ] || die "No mpifort at $OPENMPI_PREFIX/bin/mpifort"
     export PATH="$OPENMPI_PREFIX/bin:$PATH"
-    [ "$(command -v mpicc)" = "$OPENMPI_PREFIX/bin/mpicc" ] \
-        || die "mpicc does not resolve to $OPENMPI_PREFIX/bin/mpicc"
+    if [ "$_DRY_RUN" -eq 1 ] && [ ! -x "$OPENMPI_PREFIX/bin/mpicc" ]; then
+        echo "  [dry-run] mpicc, mpicxx and mpifort come from the planned Open MPI build in $OPENMPI_PREFIX/bin"
+    else
+        [ -x "$OPENMPI_PREFIX/bin/mpicc" ] || die "No mpicc at $OPENMPI_PREFIX/bin/mpicc"
+        [ -x "$OPENMPI_PREFIX/bin/mpicxx" ] || die "No mpicxx at $OPENMPI_PREFIX/bin/mpicxx"
+        [ -x "$OPENMPI_PREFIX/bin/mpifort" ] || die "No mpifort at $OPENMPI_PREFIX/bin/mpifort"
+        [ "$(command -v mpicc)" = "$OPENMPI_PREFIX/bin/mpicc" ] \
+            || die "mpicc does not resolve to $OPENMPI_PREFIX/bin/mpicc"
+    fi
     export LD_LIBRARY_PATH="$_MPI_LIBDIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export OPAL_PREFIX="$OPENMPI_PREFIX" PRTE_PREFIX="$OPENMPI_PREFIX"
     export MPICC="$OPENMPI_PREFIX/bin/mpicc"
@@ -759,17 +703,19 @@ if [ "$WITH_PYTHON" -eq 1 ]; then
     [ "$_rebuild_bindings" -eq 0 ] || _force_arg=(--force-reinstall)
     if [ "$_mpi_ver" != 4.1.2 ] || [ "$_rebuild_bindings" -eq 1 ]; then
         echo "  Installing mpi4py 4.1.2 from source..."
-        run "${PIP[@]}" install --no-cache-dir --no-binary=mpi4py "${_force_arg[@]}" "mpi4py==4.1.2"
+        pip_install mpi4py mpi4py --no-cache-dir --no-binary=mpi4py "${_force_arg[@]}" "mpi4py==4.1.2"
     else
         echo "  mpi4py $_mpi_ver already installed."
+        pip_progress mpi4py skipped
     fi
     _petsc_changed=0
     if [ "$_petsc_ver" != "$PETSC_VERSION" ] || [ "$_rebuild_bindings" -eq 1 ]; then
         _petsc_changed=1
         echo "  Installing PETSc $PETSC_VERSION for $OPENMPI_PREFIX..."
-        run "${PIP[@]}" install --no-cache-dir "${_force_arg[@]}" "petsc==$PETSC_VERSION"
+        pip_install PETSc petsc --no-cache-dir "${_force_arg[@]}" "petsc==$PETSC_VERSION"
     else
         echo "  PETSc $_petsc_ver already installed."
+        pip_progress PETSc skipped
     fi
     if [ "$_DRY_RUN" -eq 0 ]; then
         export PETSC_DIR="$("$VENV_PY" -I -c 'import petsc; print(petsc.__path__[0])')"
@@ -777,12 +723,14 @@ if [ "$WITH_PYTHON" -eq 1 ]; then
     fi
     if [ "$_petsc4py_ver" != "$PETSC_VERSION" ] || [ "$_petsc_changed" -eq 1 ] || [ "$_rebuild_bindings" -eq 1 ]; then
         echo "  Installing petsc4py $PETSC_VERSION..."
-        run "${PIP[@]}" install --no-cache-dir 'cython<3.1' "$NUMPY_PIN"
+        quiet "$SHAPEOPT_ROOT/logs/petsc4py.log" run "${PIP[@]}" install 'cython<3.1' "$NUMPY_PIN"
         _petsc4py_force=()
         [ "$_petsc_changed" -eq 0 ] && [ "$_rebuild_bindings" -eq 0 ] || _petsc4py_force=(--force-reinstall)
-        run "${PIP[@]}" install --no-cache-dir --no-build-isolation --no-deps "${_petsc4py_force[@]}" "petsc4py==$PETSC_VERSION"
+        quiet -a "$SHAPEOPT_ROOT/logs/petsc4py.log" run "${PIP[@]}" install --no-cache-dir --no-build-isolation --no-deps "${_petsc4py_force[@]}" "petsc4py==$PETSC_VERSION"
+        pip_progress petsc4py complete
     else
         echo "  petsc4py $_petsc4py_ver already installed."
+        pip_progress petsc4py skipped
     fi
     if [ "$_DRY_RUN" -eq 0 ]; then
         OPENMPI_PREFIX="$OPENMPI_PREFIX" SU2_RUN="$SU2_PREFIX/bin" \
@@ -863,77 +811,113 @@ print('  mpi4py binding verified.')
 
     # ── Core scientific stack ──
     echo "=== Core scientific stack ==="
-    run "${PIP[@]}" install --no-cache-dir -q "${CORE_PINS[@]}"
+    pip_install 'core scientific stack' python_core --no-cache-dir -q "${CORE_PINS[@]}"
+    echo ""
+
+    echo "=== su2live ==="
+    if [ "$SU2LIVE_EDITABLE" -eq 1 ]; then
+        [ -f "$SU2LIVE_ROOT/pyproject.toml" ] || die "No su2live checkout at $SU2LIVE_ROOT"
+        pip_install su2live su2live --no-cache-dir -q -e "$SU2LIVE_ROOT"
+    else
+        pip_install su2live su2live --no-cache-dir -q \
+            "su2live @ git+https://github.com/Vivk06/su2live.git@$SU2LIVE_REF"
+    fi
+    echo ""
+
+    echo "=== su2plot ==="
+    if [ "$SU2PLOT_EDITABLE" -eq 1 ]; then
+        [ -f "$SU2PLOT_ROOT/pyproject.toml" ] || die "No su2plot checkout at $SU2PLOT_ROOT"
+        pip_install su2plot su2plot --no-cache-dir -q -e "$SU2PLOT_ROOT"
+    else
+        pip_install su2plot su2plot --no-cache-dir -q \
+            "su2plot @ git+https://github.com/Vivk06/su2plot.git@$SU2PLOT_REF"
+    fi
+    echo ""
+
+    echo "=== Airfoil dependencies ==="
+    if venv_has pyspline; then
+        echo "  pyspline already installed — skipping."
+        pip_progress pyspline skipped
+    else
+        echo "  pyspline (Fortran source build)..."
+        if [ "$_DRY_RUN" -eq 1 ]; then
+            echo "  [dry-run] git clone --depth 1 --branch $PYSPLINE_REF https://github.com/mdolab/pyspline.git <tmpdir>"
+        else
+            PYSPLINE_DIR=$(mktemp -d)
+            quiet "$SHAPEOPT_ROOT/logs/pyspline.log" git clone --depth 1 --branch "$PYSPLINE_REF" https://github.com/mdolab/pyspline.git "$PYSPLINE_DIR"
+            pushd "$PYSPLINE_DIR" > /dev/null
+            cp config/defaults/config.LINUX_GFORTRAN.mk config/config.mk
+            sed -i "s|^F2PY = f2py|F2PY = $VENV_PY -m numpy.f2py|" config/config.mk
+            quiet -a "$SHAPEOPT_ROOT/logs/pyspline.log" make -s
+            quiet -a "$SHAPEOPT_ROOT/logs/pyspline.log" "${PIP[@]}" install --no-cache-dir -q .
+            popd > /dev/null
+            rm -rf "$PYSPLINE_DIR"
+        fi
+        pip_progress pyspline complete
+    fi
+
+    # prefoil (required): airfoilmesh prepares airfoil geometry through it, and
+    # pygeo's DVGeometryCST imports it. Not on PyPI at all -- GitHub only.
+    if venv_has prefoil; then
+        echo "  prefoil already installed — skipping."
+        pip_progress prefoil skipped
+    else
+        echo "  prefoil (from mdolab GitHub)..."
+        pip_install prefoil prefoil --no-cache-dir -q "prefoil @ git+https://github.com/mdolab/prefoil.git@$PREFOIL_REF"
+    fi
+
+    echo "=== airfoilmesh ==="
+    if [ "$AIRFOILMESH_EDITABLE" -eq 1 ]; then
+        [ -f "$AIRFOILMESH_ROOT/pyproject.toml" ] || die "No airfoilmesh checkout at $AIRFOILMESH_ROOT"
+        pip_install airfoilmesh airfoilmesh --no-cache-dir -q -e "$AIRFOILMESH_ROOT"
+    else
+        pip_install airfoilmesh airfoilmesh --no-cache-dir -q \
+            "airfoilmesh @ git+https://github.com/Vivk06/airfoilmesh.git@$AIRFOILMESH_REF"
+    fi
     echo ""
 
     # ── MDO stack ──
     echo "=== MDO Python stack ==="
 
     echo "  openmdao..."
-    run "${PIP[@]}" install --no-cache-dir -q "$OPENMDAO_PIN" "$NUMPY_PIN"
+    pip_install OpenMDAO openmdao --no-cache-dir -q "$OPENMDAO_PIN" "$NUMPY_PIN"
 
     echo "  mphys..."
-    run "${PIP[@]}" install --no-cache-dir -q "$MPHYS_PIN" "$NUMPY_PIN"
-
-    if venv_has pyspline; then
-        echo "  pyspline already installed — skipping."
-    else
-        echo "  pyspline (Fortran source build)..."
-        if [ "$_DRY_RUN" -eq 1 ]; then
-            echo "  [dry-run] git clone --depth 1 --branch v1.5.4 https://github.com/mdolab/pyspline.git <tmpdir>"
-        else
-            PYSPLINE_DIR=$(mktemp -d "$TMPDIR/pyspline.XXXXXX")
-            trap 'rm -rf -- "$PYSPLINE_DIR"' EXIT
-            git clone --depth 1 --branch v1.5.4 https://github.com/mdolab/pyspline.git "$PYSPLINE_DIR" 2>/dev/null
-            pushd "$PYSPLINE_DIR" > /dev/null
-            cp config/defaults/config.LINUX_GFORTRAN.mk config/config.mk
-            sed -i "s|^F2PY = f2py|F2PY = $VENV_PY -m numpy.f2py|" config/config.mk
-            make -s
-            "${PIP[@]}" install --no-cache-dir -q .
-            popd > /dev/null
-            rm -rf "$PYSPLINE_DIR"
-            trap - EXIT
-        fi
-    fi
+    pip_install MPhys mphys --no-cache-dir -q "$MPHYS_PIN" "$NUMPY_PIN"
 
     if venv_has pygeo; then
         echo "  pygeo already installed — skipping."
+        pip_progress pyGeo skipped
     else
         echo "  pygeo (from mdolab GitHub)..."
-        run "${PIP[@]}" install --no-cache-dir -q "pygeo @ git+https://github.com/mdolab/pygeo.git@v1.17.0"
+        pip_install pyGeo pygeo --no-cache-dir -q "pygeo @ git+https://github.com/mdolab/pygeo.git@v1.17.0"
     fi
 
     if venv_has pyoptsparse; then
         echo "  pyoptsparse already installed — skipping."
+        pip_progress pyOptSparse skipped
     else
         echo "  pyoptsparse (from mdolab GitHub)..."
-        run "${PIP[@]}" install --no-cache-dir -q "pyoptsparse @ git+https://github.com/mdolab/pyoptsparse.git@v2.16.0"
-    fi
-
-    # prefoil (required): run/mesh.py reads airfoil geometry through it, and
-    # pygeo's DVGeometryCST imports it. Not on PyPI at all -- GitHub only.
-    if venv_has prefoil; then
-        echo "  prefoil already installed — skipping."
-    else
-        echo "  prefoil (from mdolab GitHub)..."
-        run "${PIP[@]}" install --no-cache-dir -q "prefoil @ git+https://github.com/mdolab/prefoil.git@v2.0.2"
+        pip_install pyOptSparse pyoptsparse --no-cache-dir -q "pyoptsparse @ git+https://github.com/mdolab/pyoptsparse.git@v2.16.0"
     fi
 
     echo "  gmsh..."
-    run "${PIP[@]}" install --no-cache-dir -q "$GMSH_PIN"
+    pip_install gmsh gmsh --no-cache-dir -q "$GMSH_PIN"
 
     # ── cyipopt ──
-    if [ -n "${IPOPT_PREFIX:-}" ] && [ -d "$IPOPT_PREFIX/lib" ]; then
+    if [ "$WITH_IPOPT" -eq 1 ]; then
         if venv_has cyipopt && [ "$FORCE_PYTHON" -eq 0 ]; then
             echo ""
             echo "  cyipopt already installed — skipping."
+            pip_progress cyipopt skipped
         else
             echo ""
             echo "=== cyipopt (source build with RPATH against $IPOPT_PREFIX) ==="
-            run env \
+            quiet "$SHAPEOPT_ROOT/logs/cyipopt.log" run env \
                 LDFLAGS="-Wl,-rpath,$IPOPT_PREFIX/lib${LDFLAGS:+ $LDFLAGS}" \
                 PKG_CONFIG_PATH="$IPOPT_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" \
                 "${PIP[@]}" install --no-cache-dir --ignore-installed --no-binary=cyipopt cyipopt
+            pip_progress cyipopt complete
 
             if [ "$_DRY_RUN" -eq 0 ]; then
                 echo "  Verifying cyipopt RPATH..."
@@ -965,7 +949,7 @@ else:
         fi
     else
         echo ""
-        echo "  Skipping cyipopt (IPOPT_PREFIX not set or lib/ missing). SLSQP still works."
+        echo "  Skipping cyipopt (select --with-ipopt to install it). SLSQP still works."
     fi
     echo ""
 fi
@@ -994,8 +978,7 @@ if [ "$WITH_SU2" -eq 1 ]; then
         # or a branch of origin (git clone --branch takes either).
         if [ ! -d "$SU2_SRC/.git" ]; then
             echo "  Cloning SU2 $SU2_REF (shallow, pinned)..."
-            record_new "$SU2_SRC"
-            run git clone --depth 1 --branch "$SU2_REF" \
+            quiet "$SHAPEOPT_ROOT/logs/su2_git.log" run git clone --depth 1 --branch "$SU2_REF" \
                 https://github.com/su2code/SU2.git "$SU2_SRC"
         else
             # Never move a checkout that has local changes to tracked files.
@@ -1009,12 +992,12 @@ if [ "$WITH_SU2" -eq 1 ]; then
                 echo "  SU2_SRC already at $SU2_REF."
             elif git -C "$SU2_SRC" ls-remote --exit-code --tags origin "refs/tags/$SU2_REF" &>/dev/null; then
                 echo "  SU2_SRC is not at tag $SU2_REF — fetching and checking out."
-                run git -C "$SU2_SRC" fetch --depth 1 origin "refs/tags/$SU2_REF:refs/tags/$SU2_REF"
-                run git -C "$SU2_SRC" checkout --detach "refs/tags/$SU2_REF"
+                quiet "$SHAPEOPT_ROOT/logs/su2_git.log" run git -C "$SU2_SRC" fetch --depth 1 origin "refs/tags/$SU2_REF:refs/tags/$SU2_REF"
+                quiet -a "$SHAPEOPT_ROOT/logs/su2_git.log" run git -C "$SU2_SRC" checkout --detach "refs/tags/$SU2_REF"
             elif git -C "$SU2_SRC" ls-remote --exit-code --heads origin "refs/heads/$SU2_REF" &>/dev/null; then
                 echo "  Fetching branch $SU2_REF and checking out its head."
-                run git -C "$SU2_SRC" fetch --depth 1 origin "refs/heads/$SU2_REF"
-                run git -C "$SU2_SRC" checkout --detach FETCH_HEAD
+                quiet "$SHAPEOPT_ROOT/logs/su2_git.log" run git -C "$SU2_SRC" fetch --depth 1 origin "refs/heads/$SU2_REF"
+                quiet -a "$SHAPEOPT_ROOT/logs/su2_git.log" run git -C "$SU2_SRC" checkout --detach FETCH_HEAD
             else
                 die "SU2_REF=$SU2_REF is neither a tag nor a branch of $(git -C "$SU2_SRC" remote get-url origin 2>/dev/null || echo origin)."
             fi
@@ -1025,26 +1008,24 @@ if [ "$WITH_SU2" -eq 1 ]; then
         echo "  Configuring..."
         SU2_MESON_OPTS=(-Denable-autodiff=true -Denable-pywrapper=true -Dwith-mpi=enabled
                         -Denable-cgns=true "--prefix=$SU2_PREFIX")
-        record_new "$SU2_SRC/build"
         if [ -d "$SU2_SRC/build" ]; then
             # An existing build directory: reconfigure in place, else wipe it.
-            if ! run_in "$SU2_SRC" "$VENV_DIR/bin/python" ./meson.py setup build --reconfigure \
-                    "${SU2_MESON_OPTS[@]}" \
-                    2>&1 | tee "$SHAPEOPT_ROOT/logs/su2_configure.log" | tail -10; then
-                echo "  Reconfigure failed — wiping the build directory (log kept)."
-                run_in "$SU2_SRC" "$VENV_DIR/bin/python" ./meson.py setup build --wipe \
-                    "${SU2_MESON_OPTS[@]}" \
-                    2>&1 | tee -a "$SHAPEOPT_ROOT/logs/su2_configure.log" | tail -10
+            # The reconfigure attempt may fail by design; its log is kept and the
+            # wipe below reports any real failure.
+            if [ "$_DRY_RUN" -eq 1 ]; then
+                echo "  [dry-run] (in $SU2_SRC) meson.py setup build --reconfigure; --wipe if that fails"
+            elif ! { mkdir -p "$SHAPEOPT_ROOT/logs" && run_in "$SU2_SRC" "$VENV_DIR/bin/python" ./meson.py setup build \
+                    --reconfigure "${SU2_MESON_OPTS[@]}" > "$SHAPEOPT_ROOT/logs/su2_reconfigure.log" 2>&1; }; then
+                echo "  Reconfigure failed — wiping the build directory ($SHAPEOPT_ROOT/logs/su2_reconfigure.log kept)."
+                quiet "$SHAPEOPT_ROOT/logs/su2_configure.log" run_in "$SU2_SRC" "$VENV_DIR/bin/python" \
+                    ./meson.py setup build --wipe "${SU2_MESON_OPTS[@]}"
             fi
         else
-            run_in "$SU2_SRC" "$VENV_DIR/bin/python" ./meson.py setup build \
-                "${SU2_MESON_OPTS[@]}" \
-                2>&1 | tee "$SHAPEOPT_ROOT/logs/su2_configure.log" | tail -10
+            quiet "$SHAPEOPT_ROOT/logs/su2_configure.log" run_in "$SU2_SRC" "$VENV_DIR/bin/python" \
+                ./meson.py setup build "${SU2_MESON_OPTS[@]}"
         fi
-        echo "  Building + installing..."
-        record_new "$SU2_PREFIX"
-        run_in "$SU2_SRC" ./ninja -C build install \
-            2>&1 | tee "$SHAPEOPT_ROOT/logs/su2_install.log" | tail -5
+        echo "  Building + installing (jobs=$JOBS)..."
+        quiet "$SHAPEOPT_ROOT/logs/su2_install.log" run_in "$SU2_SRC" ./ninja -C build -j "$JOBS" install
 
         if [ "$_DRY_RUN" -eq 0 ]; then
             su2_commit=$(git -C "$SU2_SRC" rev-parse HEAD 2>/dev/null || echo "unknown")
@@ -1059,7 +1040,7 @@ python_abi=$(su2_python_abi)
 meson_options=${SU2_MESON_OPTS[*]}
 STAMP
         fi
-        echo "  SU2 installed at $SU2_PREFIX"
+        echo "  SU2 $INSTALLED_AT $SU2_PREFIX"
     fi
     echo ""
 fi
@@ -1073,26 +1054,28 @@ echo ""
 if [ "$SKIP_VERIFY" -eq 0 ] && [ "$_DRY_RUN" -eq 0 ] && [ "$WITH_PYTHON" -eq 1 ]; then
     echo "=== Verifying installed packages ==="
 
-    "$VENV_DIR/bin/python" -c "
+    "$VENV_DIR/bin/python" - "$VERBOSE" <<'PY'
 import importlib, sys
-pkgs = ['numpy', 'scipy', 'matplotlib', 'mpi4py', 'petsc', 'petsc4py',
+verbose = sys.argv[1] == "1"
+pkgs = ['numpy', 'scipy', 'matplotlib', 'pytest', 'mpi4py', 'petsc', 'petsc4py',
         'openmdao', 'mphys', 'pygeo', 'pyspline', 'pyoptsparse', 'gmsh',
-        'prefoil']
-ok = True
+        'prefoil', 'ruff', 'su2live', 'su2plot', 'airfoilmesh']
+rows, ok = [], True
 for p in pkgs:
     try:
         m = importlib.import_module(p)
         v = getattr(m, '__version__', '?')
         loc = getattr(m, '__file__', '?')
-        print(f'  {p:16s} {v:12s}  {loc}')
+        rows.append(f'  {p:16s} {v:12s}  {loc}')
     except ImportError as e:
-        print(f'  {p:16s} MISSING  ({e})')
+        rows.append(f'  {p:16s} MISSING  ({e})')
         ok = False
+if verbose or not ok:
+    print("\n".join(rows))
 if not ok:
     sys.exit(1)
-print()
-print('  All packages installed and importable.')
-"
+print(f'  All {len(pkgs)} packages import from the venv.')
+PY
     echo ""
 fi
 

@@ -1,0 +1,146 @@
+# ADODG Case 1: NACA 0012 transonic Euler drag minimisation (Yang and Da Ronch 2018).
+# M = 0.85, alpha = 0 deg, minimise C_D with thickness >= baseline. Full-airfoil parent;
+# every Case 1 task includes this file or parent_half.toml.
+# Mesh: imported gmsh full mesh, 128-node sharp-TE wall, 50 c far field (source in
+# input/mesh/naca0012_unstr_mesh_recipe.toml). CFL 10 is SU2's disc_adj_euler/naca0012 value.
+
+schema_version = 1
+
+[case]
+name = "adodg1_naca0012_euler"
+root = "cases/adodg1_naca0012_euler"
+ndim = 2
+mesh = "input/mesh/naca0012_unstr_w128_n24k.su2"
+
+[[case.boundary]]
+markers = ["airfoil"]
+bc = "euler"
+roles = ["design", "monitor", "plot", "deform"]
+
+[[case.boundary]]
+markers = ["farfield"]
+bc = "far"
+roles = []
+
+[case.reference]
+origin_moment = [0.25, 0.0, 0.0]
+length = 1.0
+area = 1.0
+
+[case.freestream]
+temperature = 288.15
+pressure = 101325.0
+reynolds_number = "6.0E6"
+dimensionalization = "DIMENSIONAL"
+
+[case.physics]
+kind = "euler"
+
+[[points]]
+id = "adodg1"
+mach = 0.85
+weight = 1
+aoa_init = 0.0
+aoa_lower = 0.0
+aoa_upper = 0.0
+
+[objective]
+expression = "wsum(drag)"
+scaler = 100.0
+
+[constraints]
+geometry = true
+
+[constraints.lift]
+enabled = false
+
+[constraints.volume]
+enabled = false
+
+[constraints.le_radius]
+enabled = false
+
+[constraints.thickness]
+enabled = true
+axes = "chord_zspan"
+scaled = false
+stations = [
+    [0.05, 0.071094], [0.15, 0.106902], [0.25, 0.118815],
+    [0.35, 0.118935], [0.45, 0.111511], [0.55, 0.098818],
+    [0.65, 0.082200], [0.75, 0.062409], [0.85, 0.039736],
+    [0.95, 0.014079],
+]
+te_offset = 0.01
+n_span = 2
+n_chord = 2
+
+[trim]
+enabled = false
+
+[optimizer]
+name = "SLSQP"
+
+[optimizer.SLSQP]
+MAXIT = 30
+ACC = 1e-06
+IFILE = "opt_SLSQP.txt"
+
+[solver]
+[solver.numerics]
+num_method_grad = "WEIGHTED_LEAST_SQUARES"
+cfl_number = 10.0
+conv_method_flow = "JST"
+slope_limiter_flow = "VENKATAKRISHNAN"
+venkat_limiter_coeff = 0.03
+jst_sensor_coeff = "( 0.5, 0.02 )"
+time_discre_flow = "EULER_IMPLICIT"
+
+[solver.linear]
+solver = "FGMRES"
+prec = "ILU"
+error = "1E-3"
+iter = 10
+
+[solver.multigrid]
+cycle = "W_CYCLE"
+pre_smooth = 1
+post_smooth = 0
+correction_smooth = 0
+damp_restriction = 1.0
+damp_prolongation = 1.0
+
+[solver.convergence]
+startiter = 10
+cauchy_elems = 100
+cauchy_eps = "1E-6"
+
+[solver.primal]
+iter = 30000
+mglevel = 3
+cfl_adapt = true
+conv_residual_minval = -10
+
+[solver.adjoint]
+iter = 100000
+mglevel = 0
+conv_residual_minval = -8
+
+[solver.adjoint_settings]
+relaxation_factor = 0.6
+
+[restart]
+warm_start = { primal = false, adjoint = false }
+
+[deform]
+linear_solver = "FGMRES"
+linear_solver_iter = 500
+linear_solver_error = 1e-14
+nonlinear_iter = 1
+stiffness_type = "INVERSE_VOLUME"
+
+[execution]
+task = "run_driver"
+
+[output]
+on_exists = "fail"
+run_id = "auto"

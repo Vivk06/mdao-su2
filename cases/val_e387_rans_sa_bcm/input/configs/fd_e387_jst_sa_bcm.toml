@@ -1,0 +1,21 @@
+# E387 SA-BCM JST finite-difference check on the w566 mesh; the bands are stated here.
+
+include = "run_e387_jst_sa_bcm.toml"
+name = "e387_jst_sa_bcm_fd"
+
+[case]
+mesh = "input/mesh/e387_unstr_w566_n50k.su2"
+
+[geometry]
+dat_file = "input/geom/e387_surface_w566.dat"
+
+[verification]
+form = "central"
+step_calc = "abs"
+shape_step = 1e-3
+alpha_step = 0.05
+shape_band = 0.05
+alpha_band = 1e-4
+
+[execution]
+task = "check_totals"

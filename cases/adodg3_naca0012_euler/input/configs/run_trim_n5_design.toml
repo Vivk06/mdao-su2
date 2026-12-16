@@ -1,0 +1,24 @@
+# ADODG Case 3: re-trim a five-twist design to C_L = 0.375 with the angle of attack as a design value.
+
+schema_version = 1
+include = "opt_ffd_twist_n5.toml"
+name = "adodg3_trim_n5_design"
+
+[[points]]
+id = "adodg3_le_exact"
+mach = 0.5
+weight = 1
+alpha = "design"
+aoa_init = 4.263906770
+aoa_lower = 2.0
+aoa_upper = 7.0
+
+[trim]
+enabled = true
+max_iter = 8
+tol = 1.0e-5
+dcl_da_init = 0.082
+alpha_clip = [2.0, 7.0]
+
+[execution]
+task = "trim"

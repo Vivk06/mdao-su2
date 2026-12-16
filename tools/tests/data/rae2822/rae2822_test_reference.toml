@@ -1,0 +1,97 @@
+# RAE 2822 regression pins for the solver-lane tests, measured with the pinned SU2 v8.5 stack on the
+# fixture mesh. They detect changes in solver behaviour; they are not validation data.
+# Case and run inputs remain authoritative in TOML.
+
+[case]
+# class: fixture
+name = "rae2822"
+run_config = "tools/tests/data/rae2822/input/configs/run_sp.toml"
+check_totals_config = "tools/tests/data/rae2822/input/configs/fd_check_totals.toml"
+mesh = "input/mesh/rae2822_unstr_w192_n14k.su2"
+
+[markers]
+# class: physics
+wall = "AIRFOIL"
+farfield = "FARFIELD"
+
+[coefficients]
+# class: physics — fixture baseline (M=0.74, Re=9.0E6, alpha=2.70 deg).
+C_L = 0.791755
+C_D = 0.020697
+alpha_deg = 2.70
+mach = 0.74
+
+[coefficients.multipoint_trimmed]
+# class: physics — four RAE 2822 fixture points trimmed to C_L=0.733.
+mach     = [0.68,     0.71,     0.74,     0.76]
+C_D      = [0.010073, 0.010443, 0.016890, 0.030055]
+weights  = [1.0,      1.0,      2.0,      3.0]
+weighted = 0.020637
+
+[tolerances]
+# class: fixture — the first two are DELIBERATELY different; do not collapse.
+standalone_rel = 0.01
+component_rel = 1.0e-3
+serial_parallel_abs = 1.0e-3
+warm_cold_abs = 1.0e-3
+embed_roundtrip_abs = 1.0e-6
+fd_vs_adjoint_pct = 1.0
+adjoint_floor_rel = 0.01
+cfl_adapt_coeff_abs = 1.0e-6
+cfl_adapt_field_rel = 1.0e-3
+
+[check_totals]
+# class: fixture — tiered band: max(shape_floor, shape_slope * C_r).
+alpha_rel = 1.0e-4
+shape_floor = 1.0e-3
+shape_slope = 2.0e-3
+shape_rel = 5.0e-2         # flat fallback where C_r is unmeasured
+bump_rel = 1.0e-2
+bump_scale = 1.0e-4        # bump amplitude: step 1e-3 * 1e-4 = 1e-7 chord
+
+[[probe_nodes]]
+# class: physics — no LE node (tiny drag sensitivity, huge relative FD error).
+name = "10%c upper"
+x_frac = 0.10
+surface = "upper"
+
+[[probe_nodes]]
+name = "25%c upper"
+x_frac = 0.25
+surface = "upper"
+
+[[probe_nodes]]
+name = "25%c lower"
+x_frac = 0.25
+surface = "lower"
+
+[[probe_nodes]]
+name = "45%c upper"
+x_frac = 0.45
+surface = "upper"
+
+[[probe_nodes]]
+name = "near-TE"
+x_frac = 0.95
+surface = "any"
+
+[geometry]
+# class: physics
+chord = 1.0
+thickness_35c = 0.120
+thickness_35c_rel = 0.05
+constraint_baseline_abs = 1.0e-3
+
+[mesh_fingerprint]
+# class: physics — the hand-made baseline mesh.
+n_nodes = 13937
+n_wall_elements = 192
+bl_layers = 25
+first_cell_height = 1.005e-05
+first_cell_height_rel = 1.0e-2
+bl_thickness_median = 9.07e-02
+bl_thickness_median_rel = 1.0e-2
+aspect_ratio_p99 = 1075.0
+aspect_ratio_max = 1681.0
+aspect_ratio_rel = 0.02
+max_quad_skew = 0.153

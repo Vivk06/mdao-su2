@@ -1,0 +1,30 @@
+# ADODG Case 2, FFD control-point method on the 10-column box (18 shape variables).
+
+include = "parent.toml"
+
+name = "adodg2_ffd_cp_opt"
+
+[geometry]
+ffd = "ffd10"
+zspan = 0.5
+
+[geometry.ffd_box.ffd10]
+corners = [
+    [-0.01, -0.08, -0.5],
+    [1.01, -0.08, -0.5],
+    [-0.01, 0.08, -0.5],
+    [1.01, 0.08, -0.5],
+    [-0.01, -0.08, 0.5],
+    [1.01, -0.08, 0.5],
+    [-0.01, 0.08, 0.5],
+    [1.01, 0.08, 0.5],
+]
+counts = [10, 2, 2]
+
+[dv]
+[dv.shape]
+pattern = "control_point_2d"
+bound = 0.05
+scaler = 50.0
+enabled = true
+direction = "y"

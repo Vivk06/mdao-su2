@@ -1,0 +1,176 @@
+# ADODG Case 3: NACA 0012 rectangular wing, subsonic Euler twist optimisation (Yang and Da Ronch 2018).
+# M = 0.5, C_L = 0.375, half model, semispan 3 c (aspect ratio 6). Mesh: the exact-leading-edge tetrahedral mesh
+# input/mesh/naca0012_tet_w40k_n241k.su2 (recipe input/mesh/naca0012_tet_mesh_recipe.toml).
+
+schema_version = 1
+
+[case]
+name = "adodg3_naca0012_euler"
+root = "cases/adodg3_naca0012_euler"
+ndim = 3
+mesh = "input/mesh/naca0012_tet_w40k_n241k.su2"
+
+[case.physics]
+kind = "euler"
+
+[[case.boundary]]
+markers = ["WING"]
+bc = "euler"
+roles = ["design", "monitor", "plot", "deform"]
+
+[[case.boundary]]
+markers = ["TIP"]
+bc = "euler"
+roles = ["design", "monitor", "plot", "deform"]
+
+[[case.boundary]]
+markers = ["SYMMETRY"]
+bc = "sym"
+roles = ["deform"]
+
+[[case.boundary]]
+markers = ["FARFIELD"]
+bc = "far"
+roles = []
+
+[case.reference]
+area = 3.0
+length = 1.0
+origin_moment = [0.25, 0.0, 0.0]
+
+[case.freestream]
+temperature = 288.15
+pressure = 101325.0
+dimensionalization = "FREESTREAM_PRESS_EQ_ONE"
+
+[[points]]
+id = "adodg3"
+mach = 0.5
+weight = 1
+aoa_init = 4.258
+aoa_lower = 2.0
+aoa_upper = 7.0
+
+[geometry]
+parameterization = "ffd"
+ffd = "wing_n3"
+ffd_order = "pygeo_default"
+pin_symmetry = false
+zspan = 0.5
+
+[geometry.ffd_box.wing_n3]
+corners = [
+    [-0.05, 0.0, -0.1],
+    [1.05, 0.0, -0.1],
+    [-0.05, 3.1, -0.1],
+    [1.05, 3.1, -0.1],
+    [-0.05, 0.0, 0.1],
+    [1.05, 0.0, 0.1],
+    [-0.05, 3.1, 0.1],
+    [1.05, 3.1, 0.1],
+]
+counts = [6, 3, 2]
+
+[geometry.ffd_box.wing_n5]
+corners = [
+    [-0.05, 0.0, -0.1],
+    [1.05, 0.0, -0.1],
+    [-0.05, 3.1, -0.1],
+    [1.05, 3.1, -0.1],
+    [-0.05, 0.0, 0.1],
+    [1.05, 0.0, 0.1],
+    [-0.05, 3.1, 0.1],
+    [1.05, 3.1, 0.1],
+]
+counts = [6, 5, 2]
+
+[geometry.ffd_box.wing_n7]
+corners = [
+    [-0.05, 0.0, -0.1],
+    [1.05, 0.0, -0.1],
+    [-0.05, 3.1, -0.1],
+    [1.05, 3.1, -0.1],
+    [-0.05, 0.0, 0.1],
+    [1.05, 0.0, 0.1],
+    [-0.05, 3.1, 0.1],
+    [1.05, 3.1, 0.1],
+]
+counts = [6, 7, 2]
+
+[geometry.ffd_box.wing_n11]
+corners = [
+    [-0.05, 0.0, -0.1],
+    [1.05, 0.0, -0.1],
+    [-0.05, 3.1, -0.1],
+    [1.05, 3.1, -0.1],
+    [-0.05, 0.0, 0.1],
+    [1.05, 0.0, 0.1],
+    [-0.05, 3.1, 0.1],
+    [1.05, 3.1, 0.1],
+]
+counts = [6, 11, 2]
+
+[objective]
+expression = "wsum(drag)"
+scaler = 100.0
+
+[constraints]
+geometry = false
+
+[constraints.lift]
+enabled = true
+kind = "equals"
+equals = 0.375
+scaler = 1.0
+
+[solver.numerics]
+num_method_grad = "GREEN_GAUSS"
+cfl_number = 7.5
+conv_method_flow = "JST"
+jst_sensor_coeff = "( 0.5, 0.02 )"
+time_discre_flow = "EULER_IMPLICIT"
+
+[solver.linear]
+solver = "FGMRES"
+prec = "ILU"
+error = "1E-6"
+iter = 2
+
+[solver.convergence]
+startiter = 25
+cauchy_elems = 100
+cauchy_eps = 1e-10
+
+[solver.primal]
+iter = 20000
+mglevel = 0
+cfl_adapt = false
+conv_residual_minval = -12
+
+[solver.adjoint]
+iter = 20000
+mglevel = 0
+conv_residual_minval = -12
+
+[restart]
+warm_start = { primal = false, adjoint = false }
+
+[deform]
+linear_solver = "FGMRES"
+linear_solver_iter = 500
+linear_solver_error = 1e-14
+stiffness_type = "WALL_DISTANCE"
+
+[output]
+on_exists = "fail"
+
+[extensions]
+modules = ["span_load"]
+
+[extensions.span_load]
+enabled = true
+n_stations = 60
+span_axis = "y"
+lift_axis = "z"
+semispan = 3.0
+aspect_ratio = 6.0

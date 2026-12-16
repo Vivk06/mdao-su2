@@ -1,0 +1,34 @@
+# ADODG Case 3 zero-incidence primal (JST k4 = 0.04).
+
+schema_version = 1
+include = "parent.toml"
+name = "adodg3_alpha0_sp"
+
+[[points]]
+id = "adodg3_alpha0"
+mach = 0.5
+weight = 1
+alpha = "fixed"
+aoa_init = 0.0
+aoa_lower = 0.0
+aoa_upper = 0.0
+
+[constraints.lift]
+enabled = false
+
+[trim]
+enabled = false
+
+[solver.numerics]
+conv_method_flow = "JST"
+muscl_flow = "NO"
+jst_sensor_coeff = "( 0.5, 0.04 )"
+
+[execution]
+task = "run_model"
+
+[output]
+run_id = "jst_k4_004_alpha0_le_exact"
+
+[extensions.span_load]
+enabled = false

@@ -1,0 +1,21 @@
+# ADODG Case 1, Hicks-Henne, 1-cos distribution, bump width 6, 20 upper-surface variables (half model).
+
+include = "parent_half.toml"
+
+name = "adodg1_hh_1cos_opt"
+
+[geometry]
+parameterization = "hicks_henne"
+
+[dv]
+[dv.shape]
+upper_only = true
+n_dv = 20
+distribution = "1-cos"
+bump_width = 6
+bound = 0.05
+enabled = true
+scaler = "auto"
+
+[optimizer.SLSQP]
+MAXIT = 200

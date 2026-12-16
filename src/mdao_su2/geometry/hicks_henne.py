@@ -2,24 +2,57 @@
 
 import os
 
-os.environ.setdefault('OPENMDAO_REPORTS', '0')
+os.environ.setdefault("OPENMDAO_REPORTS", "0")
 
 import numpy as np
 import openmdao.api as om
 from pygeo import DVConstraints
 
-
-__all__ = ['HicksHenneGeoComp']
+__all__ = ["HicksHenneGeoComp"]
 
 
 def compute_bump_locations(n_dv, distribution):
     indices = np.arange(1, n_dv + 1, dtype=float)
-    if distribution == 'even':
+    if distribution == "even":
         return indices / (n_dv + 1.0)
-    if distribution == '1-cos':
+    if distribution == "1-cos":
         return 0.5 * (1.0 - np.cos(np.pi * indices / (n_dv + 1.0)))
-    raise ValueError(
-        f'distribution={distribution!r} must be "even" or "1-cos"')
+    raise ValueError(f'distribution={distribution!r} must be "even" or "1-cos"')
+
+
+def lower_surface_term(value):
+    """Return ``value`` with the lower-surface sign: positive lower amplitudes move the wall toward -y."""
+    return -value
+
+
+def bump_displacement(basis, upper, amplitudes, n_dv, upper_only):
+    """Return the y displacement of each wall point for the amplitudes.
+
+    The upper amplitudes (the first ``n_dv``) add to the upper rows. Unless
+    ``upper_only``, the lower amplitudes (the rest) subtract from the lower
+    rows. Rows a block does not own are zero.
+    """
+    dy = np.zeros(len(upper))
+    dy[upper] = basis[upper] @ amplitudes[:n_dv]
+    if not upper_only:
+        lower = ~upper
+        dy[lower] = lower_surface_term(basis[lower] @ amplitudes[n_dv:])
+    return dy
+
+
+def bump_gradient(basis, upper, seed_y, n_dv, upper_only):
+    """Return the transpose of ``bump_displacement`` applied to a y seed.
+
+    ``seed_y`` has the wall points on its last axis; the result has the
+    ``n_dv`` upper amplitudes first, then the lower block unless ``upper_only``.
+    """
+    n_total = n_dv if upper_only else 2 * n_dv
+    gradient = np.zeros((*seed_y.shape[:-1], n_total))
+    gradient[..., :n_dv] = seed_y[..., upper] @ basis[upper]
+    if not upper_only:
+        lower = ~upper
+        gradient[..., n_dv:] = lower_surface_term(seed_y[..., lower] @ basis[lower])
+    return gradient
 
 
 def build_basis_matrix(x, locations, bump_width):
@@ -31,20 +64,26 @@ def build_basis_matrix(x, locations, bump_width):
     return basis
 
 
-def _upper_surface_mask(local_points, all_points, segments=None):
-    """Classify the two branches of a connected airfoil surface."""
+def classify_wall(local_points, all_points, segments=None):
+    """Classify the two branches of a connected airfoil surface.
+
+    Returns ``(xhat, upper)``: the chord fraction of ``local_points`` and
+    their upper-surface mask. ``all_points`` is the whole wall and
+    ``segments`` its line connectivity as index pairs into ``all_points``;
+    without segments, or when they do not split into two branches, the
+    chord line decides. The Hicks-Henne component and the geometry artifacts
+    both classify through this function.
+    """
     x_all = all_points[:, 0]
     x_min = float(np.min(x_all))
     x_max = float(np.max(x_all))
     chord = x_max - x_min
     if chord <= 0.0:
-        raise ValueError('Hicks-Henne surface has zero chord length')
+        raise ValueError("Hicks-Henne surface has zero chord length")
     tol = max(1.0, abs(x_min), abs(x_max)) * 1e-12
     xhat = np.clip((local_points[:, 0] - x_min) / chord, 0.0, 1.0)
     if segments is not None and len(segments) > 0:
-        endpoints = set(np.flatnonzero(
-            (np.abs(x_all - x_min) <= tol)
-            | (np.abs(x_all - x_max) <= tol)))
+        endpoints = set(np.flatnonzero((np.abs(x_all - x_min) <= tol) | (np.abs(x_all - x_max) <= tol)))
         adjacency = {i: set() for i in range(len(all_points))}
         for a, b in segments:
             adjacency[a].add(b)
@@ -62,12 +101,10 @@ def _upper_surface_mask(local_points, all_points, segments=None):
                         stack.append(neighbour)
             components.append(component)
         if len(components) == 2:
-            upper_component = max(
-                components,
-                key=lambda indices: np.mean(all_points[list(indices), 1]))
+            upper_component = max(components, key=lambda indices: np.mean(all_points[list(indices), 1]))
             upper = np.zeros(len(all_points), dtype=bool)
             upper[list(upper_component)] = True
-            return xhat, upper[:len(local_points)]
+            return xhat, upper[: len(local_points)]
 
     y_le = float(np.mean(all_points[np.abs(x_all - x_min) <= tol, 1]))
     y_te = float(np.mean(all_points[np.abs(x_all - x_max) <= tol, 1]))
@@ -104,27 +141,24 @@ class _HicksHenneDVGeo:
         x = self._surface[:, 0]
         self._x_min = float(np.min(x))
         self._chord = float(np.max(x) - self._x_min)
-        _, upper = _upper_surface_mask(
-            self._surface, self._surface, segments)
+        _, upper = classify_wall(self._surface, self._surface, segments)
         tol = max(1.0, abs(self._x_min), abs(np.max(x))) * 1e-12
-        endpoints = ((np.abs(x - self._x_min) <= tol)
-                     | (np.abs(x - np.max(x)) <= tol))
+        endpoints = (np.abs(x - self._x_min) <= tol) | (np.abs(x - np.max(x)) <= tol)
         self._upper_curve = _curve_xy(self._surface, upper, endpoints)
         self._lower_curve = _curve_xy(self._surface, ~upper, endpoints)
 
     def getVarNames(self):
-        return ['shape']
+        return ["shape"]
 
     def getNDV(self):
         return self._n_total
 
     def setDesignVars(self, values):
-        self._values = np.asarray(values['shape']).copy()
+        self._values = np.asarray(values["shape"]).copy()
 
     def _coordinates(self, points):
         points = np.asarray(points)
-        xhat = np.clip((points[:, 0] - self._x_min) / self._chord,
-                       0.0, 1.0)
+        xhat = np.clip((points[:, 0] - self._x_min) / self._chord, 0.0, 1.0)
         upper_y = np.interp(points[:, 0], *self._upper_curve)
         lower_y = np.interp(points[:, 0], *self._lower_curve)
         upper = points[:, 1] >= 0.5 * (upper_y + lower_y)
@@ -139,10 +173,7 @@ class _HicksHenneDVGeo:
     def update(self, name, config=None):
         reference, basis, upper = self._point_sets[name]
         deformed = reference.copy()
-        deformed[upper, 1] += basis[upper] @ self._values[:self._n_dv]
-        if not self._upper_only:
-            lower = ~upper
-            deformed[lower, 1] -= basis[lower] @ self._values[self._n_dv:]
+        deformed[:, 1] += bump_displacement(basis, upper, self._values, self._n_dv, self._upper_only)
         return deformed
 
     def totalSensitivity(self, seed, name, comm=None, config=None):
@@ -151,22 +182,18 @@ class _HicksHenneDVGeo:
         single = seed.ndim == 2
         if single:
             seed = seed[None, ...]
-        gradient = np.zeros((seed.shape[0], self._n_total))
-        gradient[:, :self._n_dv] = seed[:, upper, 1] @ basis[upper]
-        if not self._upper_only:
-            lower = ~upper
-            gradient[:, self._n_dv:] = -(seed[:, lower, 1] @ basis[lower])
-        return {'shape': gradient[0] if single else gradient}
+        gradient = bump_gradient(basis, upper, seed[:, :, 1], self._n_dv, self._upper_only)
+        return {"shape": gradient[0] if single else gradient}
 
 
 class HicksHenneGeoComp(om.ExplicitComponent):
     """Apply Hicks--Henne vertical bumps to an MPhys surface point set."""
 
     def initialize(self):
-        self.options.declare('n_dv', types=int)
-        self.options.declare('distribution', types=str)
-        self.options.declare('bump_width', types=int)
-        self.options.declare('upper_only', default=False, types=bool)
+        self.options.declare("n_dv", types=int)
+        self.options.declare("distribution", types=str)
+        self.options.declare("bump_width", types=int)
+        self.options.declare("upper_only", default=False, types=bool)
         self._point_sets = {}
         self._shape_name = None
         self._surface_segments = None
@@ -183,24 +210,20 @@ class HicksHenneGeoComp(om.ExplicitComponent):
         input_name = discipline.COORDINATES_INPUT
         output_name = discipline.COORDINATES_OUTPUT
         reference = np.asarray(points, dtype=float).reshape(-1, 3).copy()
-        gathered = (self.comm.allgather(reference)
-                    if hasattr(self.comm, 'allgather') else [reference])
+        gathered = self.comm.allgather(reference) if hasattr(self.comm, "allgather") else [reference]
         all_points = np.concatenate(gathered, axis=0)
-        xhat, upper = _upper_surface_mask(
-            reference, all_points, self._surface_segments)
-        locations = compute_bump_locations(
-            self.options['n_dv'], self.options['distribution'])
-        basis = build_basis_matrix(
-            xhat, locations, self.options['bump_width'])
+        xhat, upper = classify_wall(reference, all_points, self._surface_segments)
+        locations = compute_bump_locations(self.options["n_dv"], self.options["distribution"])
+        basis = build_basis_matrix(xhat, locations, self.options["bump_width"])
         self._point_sets[output_name] = {
-            'input': input_name,
-            'basis': basis,
-            'upper': upper,
+            "input": input_name,
+            "basis": basis,
+            "upper": upper,
         }
-        if not hasattr(self, '_dvgeo'):
+        if not hasattr(self, "_dvgeo"):
             self._dvgeo = _HicksHenneDVGeo(
-                all_points, self._surface_segments, locations,
-                self.options['bump_width'], self.options['upper_only'])
+                all_points, self._surface_segments, locations, self.options["bump_width"], self.options["upper_only"]
+            )
             self._dvcon.setDVGeo(self._dvgeo)
         self._dvgeo.addPointSet(reference, output_name)
         flat = reference.reshape(-1)
@@ -218,93 +241,156 @@ class HicksHenneGeoComp(om.ExplicitComponent):
         if axis != 1:
             return
         rows = np.asarray(rows, dtype=int)
-        self._point_sets[output_name]['basis'][rows] = 0.0
+        self._point_sets[output_name]["basis"][rows] = 0.0
         self._dvgeo._point_sets[output_name][1][rows] = 0.0
 
-    def add_shape_dv(self, name='shape'):
+    def add_shape_dv(self, name="shape"):
         if self._shape_name is not None:
-            raise RuntimeError(
-                'Hicks-Henne shape design variables have already been added')
+            raise RuntimeError("Hicks-Henne shape design variables have already been added")
         self._shape_name = name
-        n_dv = self.options['n_dv']
-        n_total = n_dv if self.options['upper_only'] else 2 * n_dv
+        n_dv = self.options["n_dv"]
+        n_total = n_dv if self.options["upper_only"] else 2 * n_dv
         self.add_input(name, val=np.zeros(n_total), distributed=False)
         return n_total, (n_total,)
 
     def nom_setConstraintSurface(
-            self, surface, name='default', addToDVGeo=False,
-            DVGeoName='default', surfFormat='point-vector'):
-        self._dvcon.setSurface(
-            surface, name=name, addToDVGeo=addToDVGeo,
-            DVGeoName=DVGeoName, surfFormat=surfFormat)
+        self, surface, name="default", addToDVGeo=False, DVGeoName="default", surfFormat="point-vector"
+    ):
+        self._dvcon.setSurface(surface, name=name, addToDVGeo=addToDVGeo, DVGeoName=DVGeoName, surfFormat=surfFormat)
 
     def nom_addThicknessConstraints2D(
-            self, name, leList, teList, nSpan, nChord, scaled=True,
-            addToPyOpt=True, surfaceName='default', DVGeoName='default',
-            compNames=None, projected=False):
+        self,
+        name,
+        leList,
+        teList,
+        nSpan,
+        nChord,
+        scaled=True,
+        addToPyOpt=True,
+        surfaceName="default",
+        DVGeoName="default",
+        compNames=None,
+        projected=False,
+    ):
         self._dvcon.addThicknessConstraints2D(
-            leList, teList, nSpan, nChord, name=name, scaled=scaled,
-            addToPyOpt=addToPyOpt, surfaceName=surfaceName,
-            DVGeoName=DVGeoName, compNames=compNames, projected=projected)
+            leList,
+            teList,
+            nSpan,
+            nChord,
+            name=name,
+            scaled=scaled,
+            addToPyOpt=addToPyOpt,
+            surfaceName=surfaceName,
+            DVGeoName=DVGeoName,
+            compNames=compNames,
+            projected=projected,
+        )
         self._constraint_names.append(name)
-        self.add_output(name, distributed=False,
-                        val=np.ones(nSpan * nChord))
+        self.add_output(name, distributed=False, val=np.ones(nSpan * nChord))
 
     def nom_addVolumeConstraint(
-            self, name, leList, teList, nSpan=10, nChord=10, scaled=True,
-            addToPyOpt=True, surfaceName='default', DVGeoName='default',
-            compNames=None):
+        self,
+        name,
+        leList,
+        teList,
+        nSpan=10,
+        nChord=10,
+        scaled=True,
+        addToPyOpt=True,
+        surfaceName="default",
+        DVGeoName="default",
+        compNames=None,
+    ):
         self._dvcon.addVolumeConstraint(
-            leList, teList, nSpan=nSpan, nChord=nChord, name=name,
-            scaled=scaled, addToPyOpt=addToPyOpt, surfaceName=surfaceName,
-            DVGeoName=DVGeoName, compNames=compNames)
+            leList,
+            teList,
+            nSpan=nSpan,
+            nChord=nChord,
+            name=name,
+            scaled=scaled,
+            addToPyOpt=addToPyOpt,
+            surfaceName=surfaceName,
+            DVGeoName=DVGeoName,
+            compNames=compNames,
+        )
         self._constraint_names.append(name)
         self.add_output(name, distributed=False, val=1.0)
 
     def nom_addLERadiusConstraints(
-            self, name, leList, nSpan, axis, chordDir, scaled=True,
-            addToPyOpt=True, surfaceName='default', DVGeoName='default',
-            compNames=None):
+        self,
+        name,
+        leList,
+        nSpan,
+        axis,
+        chordDir,
+        scaled=True,
+        addToPyOpt=True,
+        surfaceName="default",
+        DVGeoName="default",
+        compNames=None,
+    ):
         self._dvcon.addLERadiusConstraints(
-            leList=leList, nSpan=nSpan, axis=axis, chordDir=chordDir,
-            name=name, scaled=scaled, addToPyOpt=addToPyOpt,
-            surfaceName=surfaceName, DVGeoName=DVGeoName,
-            compNames=compNames)
+            leList=leList,
+            nSpan=nSpan,
+            axis=axis,
+            chordDir=chordDir,
+            name=name,
+            scaled=scaled,
+            addToPyOpt=addToPyOpt,
+            surfaceName=surfaceName,
+            DVGeoName=DVGeoName,
+            compNames=compNames,
+        )
         self._constraint_names.append(name)
         self.add_output(name, distributed=False, val=np.ones(nSpan))
 
     def nom_addCurvatureConstraint1D(
-            self, name, start, end, nPts, axis, curvatureType='mean',
-            scaled=True, KSCoeff=1.0, addToPyOpt=True,
-            surfaceName='default', DVGeoName='default', compNames=None):
+        self,
+        name,
+        start,
+        end,
+        nPts,
+        axis,
+        curvatureType="mean",
+        scaled=True,
+        KSCoeff=1.0,
+        addToPyOpt=True,
+        surfaceName="default",
+        DVGeoName="default",
+        compNames=None,
+    ):
         self._dvcon.addCurvatureConstraint1D(
-            start=start, end=end, nPts=nPts, axis=axis, name=name,
-            curvatureType=curvatureType, scaled=scaled, KSCoeff=KSCoeff,
-            addToPyOpt=addToPyOpt, surfaceName=surfaceName,
-            DVGeoName=DVGeoName, compNames=compNames)
+            start=start,
+            end=end,
+            nPts=nPts,
+            axis=axis,
+            name=name,
+            curvatureType=curvatureType,
+            scaled=scaled,
+            KSCoeff=KSCoeff,
+            addToPyOpt=addToPyOpt,
+            surfaceName=surfaceName,
+            DVGeoName=DVGeoName,
+            compNames=compNames,
+        )
         self._constraint_names.append(name)
         self.add_output(name, distributed=False, val=1.0)
 
     def compute(self, inputs, outputs):
         shape = np.asarray(inputs[self._shape_name])
-        self._dvgeo.setDesignVars({'shape': shape})
-        n_dv = self.options['n_dv']
+        self._dvgeo.setDesignVars({"shape": shape})
+        n_dv = self.options["n_dv"]
         for output_name, point_set in self._point_sets.items():
-            coordinates = np.asarray(inputs[point_set['input']]).reshape(-1, 3)
+            coordinates = np.asarray(inputs[point_set["input"]]).reshape(-1, 3)
             deformed = coordinates.copy()
-            basis = point_set['basis']
-            upper = point_set['upper']
-            deformed[upper, 1] += basis[upper] @ shape[:n_dv]
-            if not self.options['upper_only']:
-                lower = ~upper
-                deformed[lower, 1] -= basis[lower] @ shape[n_dv:]
+            dy = bump_displacement(point_set["basis"], point_set["upper"], shape, n_dv, self.options["upper_only"])
+            deformed[:, 1] += dy
             outputs[output_name] = deformed.reshape(-1)
 
         functions = {}
         self._dvcon.evalFunctions(functions, includeLinear=True)
-        if functions.pop('fail', False):
-            raise om.AnalysisError(
-                'Analysis error in Hicks-Henne geometric constraints')
+        if functions.pop("fail", False):
+            raise om.AnalysisError("Analysis error in Hicks-Henne geometric constraints")
         for name, value in functions.items():
             outputs[name] = value
         self._constraint_sensitivities = None
@@ -313,15 +399,13 @@ class HicksHenneGeoComp(om.ExplicitComponent):
         """d(constraint)/d(shape), shape (m, n_shape); evaluated once per compute."""
         if self._constraint_sensitivities is None:
             self._constraint_sensitivities = {}
-            self._dvcon.evalFunctionsSens(
-                self._constraint_sensitivities, includeLinear=True)
-        return np.atleast_2d(self._constraint_sensitivities[name]['shape'])
+            self._dvcon.evalFunctionsSens(self._constraint_sensitivities, includeLinear=True)
+        return np.atleast_2d(self._constraint_sensitivities[name]["shape"])
 
     def _jacvec_fwd(self, d_inputs, d_outputs):
-        """Forward product: the transpose of the reverse branch."""
-        n_dv = self.options['n_dv']
-        shape_seed = (np.asarray(d_inputs[self._shape_name])
-                      if self._shape_name in d_inputs else None)
+        """Forward product: the transpose of the reverse branch (decision 0014)."""
+        n_dv = self.options["n_dv"]
+        shape_seed = np.asarray(d_inputs[self._shape_name]) if self._shape_name in d_inputs else None
         if shape_seed is not None:
             for name in self._constraint_names:
                 if name in d_outputs:
@@ -330,51 +414,42 @@ class HicksHenneGeoComp(om.ExplicitComponent):
         for output_name, point_set in self._point_sets.items():
             if output_name not in d_outputs:
                 continue
-            input_name = point_set['input']
+            input_name = point_set["input"]
             if input_name in d_inputs:
                 d_outputs[output_name] += d_inputs[input_name]
             if shape_seed is None:
                 continue
             # Shape is replicated, so each rank fills its own local surface
             # rows and no collective is needed (unlike the reverse allreduce).
-            basis = point_set['basis']
-            upper = point_set['upper']
-            delta = np.zeros((len(upper), 3))
-            delta[upper, 1] = basis[upper] @ shape_seed[:n_dv]
-            if not self.options['upper_only']:
-                lower = ~upper
-                delta[lower, 1] = -(basis[lower] @ shape_seed[n_dv:])
+            delta = np.zeros((len(point_set["upper"]), 3))
+            delta[:, 1] = bump_displacement(
+                point_set["basis"], point_set["upper"], shape_seed, n_dv, self.options["upper_only"]
+            )
             d_outputs[output_name] += delta.reshape(-1)
 
     def compute_jacvec_product(self, inputs, d_inputs, d_outputs, mode):
-        if mode == 'fwd':
+        if mode == "fwd":
             self._jacvec_fwd(d_inputs, d_outputs)
             return
 
-        n_dv = self.options['n_dv']
+        n_dv = self.options["n_dv"]
         if self._shape_name in d_inputs:
             for name in self._constraint_names:
                 if name in d_outputs:
                     seed = np.asarray(d_outputs[name]).reshape(-1)
-                    d_inputs[self._shape_name] += (
-                        seed @ self._constraint_jacobian(name))
+                    d_inputs[self._shape_name] += seed @ self._constraint_jacobian(name)
 
         for output_name, point_set in self._point_sets.items():
-            gradient = np.zeros(
-                n_dv if self.options['upper_only'] else 2 * n_dv)
+            gradient = np.zeros(n_dv if self.options["upper_only"] else 2 * n_dv)
             if output_name in d_outputs:
                 seed = np.asarray(d_outputs[output_name]).reshape(-1, 3)
-                input_name = point_set['input']
+                input_name = point_set["input"]
                 if input_name in d_inputs:
                     d_inputs[input_name] += seed.reshape(-1)
                 if self._shape_name in d_inputs:
-                    basis = point_set['basis']
-                    upper = point_set['upper']
-                    gradient[:n_dv] = basis[upper].T @ seed[upper, 1]
-                    if not self.options['upper_only']:
-                        lower = ~upper
-                        gradient[n_dv:] = -(
-                            basis[lower].T @ seed[lower, 1])
+                    gradient = bump_gradient(
+                        point_set["basis"], point_set["upper"], seed[:, 1], n_dv, self.options["upper_only"]
+                    )
             if self._shape_name in d_inputs:
                 # Shape is replicated while surface coordinates are
                 # distributed, so every rank must contribute its local seed.

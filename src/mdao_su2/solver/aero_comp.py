@@ -43,7 +43,8 @@ import openmdao.api as om
 
 # The one cfg module owns these helpers. The private aliases preserve the
 # component call sites.
-from .cfg_file import cfg_value as _cfg_value, rewrite_cfg as _rewrite_cfg
+from .cfg_file import cfg_value as _cfg_value
+from .cfg_file import rewrite_cfg as _rewrite_cfg
 from .wall_seam import DEG
 
 try:
@@ -52,7 +53,7 @@ except ImportError:
     MPI = None
 
 
-def get_reference_surface(primal_cfg, comm, wall_marker='AIRFOIL'):
+def get_reference_surface(primal_cfg, comm, wall_marker="AIRFOIL"):
     """Construct a temporary primal driver (no solve) and return the global
     reference surface layout.
 
@@ -99,57 +100,59 @@ class SU2AeroComp(om.ExplicitComponent):
     """x_aero + alpha (deg) -> C_L, C_D with reverse-mode adjoint derivatives."""
 
     def initialize(self):
-        self.options.declare('primal_cfg', types=str,
-                             desc='primal cfg (MATH_PROBLEM= DIRECT)')
-        self.options.declare('adjoint_cfg', types=str,
-                             desc='adjoint cfg template (MATH_PROBLEM= DISCRETE_ADJOINT, MGLEVEL= 0)')
-        self.options.declare('wall_marker', types=str, default='AIRFOIL')
-        self.options.declare('moment_key', types=str, default='MOMENT_Z')
-        self.options.declare('restart', types=bool, default=True,
-                             desc='warm-start the primal from the previous converged solution')
+        self.options.declare("primal_cfg", types=str, desc="primal cfg (MATH_PROBLEM= DIRECT)")
+        self.options.declare(
+            "adjoint_cfg", types=str, desc="adjoint cfg template (MATH_PROBLEM= DISCRETE_ADJOINT, MGLEVEL= 0)"
+        )
+        self.options.declare("wall_marker", types=str, default="AIRFOIL")
+        self.options.declare("moment_key", types=str, default="MOMENT_Z")
+        self.options.declare(
+            "restart", types=bool, default=True, desc="warm-start the primal from the previous converged solution"
+        )
 
     def setup(self):
         if MPI is None or not isinstance(self.comm, MPI.Comm):
             raise RuntimeError(
-                'SU2AeroComp requires mpi4py: pysu2 drivers need a real MPI '
-                'communicator (this build rejects the serial comm=0 fallback).')
+                "SU2AeroComp requires mpi4py: pysu2 drivers need a real MPI "
+                "communicator (this build rejects the serial comm=0 fallback)."
+            )
 
-        primal_cfg = self.options['primal_cfg']
+        primal_cfg = self.options["primal_cfg"]
 
         # cfg-derived bookkeeping — physics and convergence stay cfg-owned
-        aoa = _cfg_value(primal_cfg, 'AOA')
+        aoa = _cfg_value(primal_cfg, "AOA")
         self._alpha0 = float(aoa) if aoa is not None else 0.0
-        minval = _cfg_value(primal_cfg, 'CONV_RESIDUAL_MINVAL')
+        minval = _cfg_value(primal_cfg, "CONV_RESIDUAL_MINVAL")
         self._conv_minval = float(minval) if minval is not None else None
-        field = _cfg_value(primal_cfg, 'CONV_FIELD')
-        self._conv_field = (field.strip('() ').split(',')[0].strip()
-                            if field else 'RMS_DENSITY')
-        fcl = _cfg_value(primal_cfg, 'FIXED_CL_MODE')
-        self._fixed_cl_mode = (fcl is not None and fcl.strip().upper() == 'YES')
+        field = _cfg_value(primal_cfg, "CONV_FIELD")
+        self._conv_field = field.strip("() ").split(",")[0].strip() if field else "RMS_DENSITY"
+        fcl = _cfg_value(primal_cfg, "FIXED_CL_MODE")
+        self._fixed_cl_mode = fcl is not None and fcl.strip().upper() == "YES"
         if self._fixed_cl_mode:
-            tcl = _cfg_value(primal_cfg, 'TARGET_CL')
+            tcl = _cfg_value(primal_cfg, "TARGET_CL")
             self._target_cl = float(tcl) if tcl is not None else None
         else:
             self._target_cl = None
-        sol = _cfg_value(primal_cfg, 'SOLUTION_FILENAME') or 'solution_flow'
-        rst = _cfg_value(primal_cfg, 'RESTART_FILENAME') or 'restart_flow'
-        self._solution_file = sol if sol.endswith('.dat') else sol + '.dat'
-        self._restart_file = rst if rst.endswith('.dat') else rst + '.dat'
+        sol = _cfg_value(primal_cfg, "SOLUTION_FILENAME") or "solution_flow"
+        rst = _cfg_value(primal_cfg, "RESTART_FILENAME") or "restart_flow"
+        self._solution_file = sol if sol.endswith(".dat") else sol + ".dat"
+        self._restart_file = rst if rst.endswith(".dat") else rst + ".dat"
 
         self.x_aero0, self._gid_order, self._ndim = get_reference_surface(
-            primal_cfg, self.comm, self.options['wall_marker'])
+            primal_cfg, self.comm, self.options["wall_marker"]
+        )
         self._gid_pos = {gid: i for i, gid in enumerate(self._gid_order)}
 
         # x_aero is fed by the geometry chain's 2D adapter (builder.py) — NOT an
         # mphys scenario-boundary variable, so it carries no mphys tag.
-        self.add_input('x_aero', val=self.x_aero0.copy())
+        self.add_input("x_aero", val=self.x_aero0.copy())
         # alpha stays DEGREES; NO units='rad' — the mphys aoa convention is
         # radians, ours is not, so the DV routes through unitless. mphys_input lets
         # ScenarioAerodynamic promote it to the scenario boundary.
-        self.add_input('alpha', val=self._alpha0, tags=['mphys_input'])
-        self.add_output('C_L', val=0.0, tags=['mphys_result'])
-        self.add_output('C_D', val=0.0, tags=['mphys_result'])
-        self.add_output('C_M', val=0.0, tags=['mphys_result'])
+        self.add_input("alpha", val=self._alpha0, tags=["mphys_input"])
+        self.add_output("C_L", val=0.0, tags=["mphys_result"])
+        self.add_output("C_D", val=0.0, tags=["mphys_result"])
+        self.add_output("C_M", val=0.0, tags=["mphys_result"])
 
         # converged primal coefficients — required by the SENS_AOA projection
         # correction; populated by compute()
@@ -175,19 +178,19 @@ class SU2AeroComp(om.ExplicitComponent):
 
         Returns (marker_id, nVertex), rank-local.
         """
-        marker_id = driver.GetMarkerIndices().get(self.options['wall_marker'], -1)
+        marker_id = driver.GetMarkerIndices().get(self.options["wall_marker"], -1)
         nVertex = driver.GetNumberMarkerNodes(marker_id) if marker_id >= 0 else 0
         ndim = self._ndim
         for iv in range(nVertex):
             pos = self._gid_pos[driver.GetNodeGlobalIndex(driver.GetMarkerNode(marker_id, iv))]
-            disp = tuple(float(x_aero[ndim * pos + d] - self.x_aero0[ndim * pos + d])
-                         for d in range(ndim))
+            disp = tuple(float(x_aero[ndim * pos + d] - self.x_aero0[ndim * pos + d]) for d in range(ndim))
             driver.SetMarkerCustomDisplacement(marker_id, iv, disp)
         return marker_id, nVertex
 
     def _sync_solution(self):
         """restart_flow.dat -> solution_flow.dat so warm starts and
-        adjoint solves read the latest converged primal."""
+        adjoint solves read the latest converged primal.
+        """
         if self.comm.rank == 0 and os.path.exists(self._restart_file):
             shutil.copy2(self._restart_file, self._solution_file)
         self.comm.Barrier()
@@ -205,13 +208,15 @@ class SU2AeroComp(om.ExplicitComponent):
         Gate on CL convergence to TARGET_CL instead.
         """
         if math.isnan(cl) or math.isnan(cd):
-            return f'NaN coefficients (C_L={cl}, C_D={cd})'
+            return f"NaN coefficients (C_L={cl}, C_D={cd})"
         if self._fixed_cl_mode:
             if self._target_cl is not None:
                 delta = abs(cl - self._target_cl)
                 if delta > 1e-3:
-                    return (f'FIXED_CL_MODE: CL={cl:.6f} did not converge to '
-                            f'TARGET_CL={self._target_cl:.6f} (delta={delta:.6f})')
+                    return (
+                        f"FIXED_CL_MODE: CL={cl:.6f} did not converge to "
+                        f"TARGET_CL={self._target_cl:.6f} (delta={delta:.6f})"
+                    )
             return None
         if self._conv_minval is not None:
             try:
@@ -219,8 +224,7 @@ class SU2AeroComp(om.ExplicitComponent):
             except Exception:
                 return None  # cfg converges on a field the wrapper does not expose
             if math.isnan(res) or res > self._conv_minval:
-                return (f'{self._conv_field}= {res:.3f} did not reach '
-                        f'CONV_RESIDUAL_MINVAL= {self._conv_minval}')
+                return f"{self._conv_field}= {res:.3f} did not reach CONV_RESIDUAL_MINVAL= {self._conv_minval}"
         return None
 
     def _run_adjoint(self, objective, inputs):
@@ -231,16 +235,15 @@ class SU2AeroComp(om.ExplicitComponent):
         """
         import pysu2ad
 
-        tmp_cfg = _rewrite_cfg(self.options['adjoint_cfg'],
-                               {'OBJECTIVE_FUNCTION': objective})
+        tmp_cfg = _rewrite_cfg(self.options["adjoint_cfg"], {"OBJECTIVE_FUNCTION": objective})
         try:
             driver = pysu2ad.CDiscAdjSinglezoneDriver(tmp_cfg, 1, self.comm)
         finally:
             os.unlink(tmp_cfg)
 
         # linearize at the same deformed shape and AoA as the primal
-        marker_id, nVertex = self._apply_surface(driver, inputs['x_aero'])
-        driver.SetFarFieldAoA(float(inputs['alpha'][0]))  # DEGREES
+        marker_id, nVertex = self._apply_surface(driver, inputs["x_aero"])
+        driver.SetFarFieldAoA(float(inputs["alpha"][0]))  # DEGREES
         driver.StartSolver()
 
         djdx = np.zeros_like(self.x_aero0)
@@ -253,7 +256,7 @@ class SU2AeroComp(om.ExplicitComponent):
             sens = driver.GetMarkerDisplacementSensitivity(marker_id, iv)
             for d in range(ndim):
                 djdx[ndim * pos + d] = sens[d]
-        sens_aoa = driver.GetOutputValue('SENS_AOA')
+        sens_aoa = driver.GetOutputValue("SENS_AOA")
         driver.Finalize()
 
         self.comm.Allreduce(MPI.IN_PLACE, djdx, op=MPI.SUM)
@@ -264,15 +267,15 @@ class SU2AeroComp(om.ExplicitComponent):
         k = DEG
         # Moments are integrated in body axes, so no wind-axis projection term
         # is applied. Central alpha FD on C_M checks this branch.
-        if objective == self.options['moment_key']:
+        if objective == self.options["moment_key"]:
             djdalpha = sens_aoa
-        elif objective == 'DRAG':
+        elif objective == "DRAG":
             djdalpha = sens_aoa + self._cl * k
         else:  # LIFT
             djdalpha = sens_aoa - self._cd * k
 
         if math.isnan(djdalpha) or np.isnan(djdx).any():
-            raise om.AnalysisError(f'SU2 adjoint [{objective}] produced NaN sensitivities')
+            raise om.AnalysisError(f"SU2 adjoint [{objective}] produced NaN sensitivities")
         return djdx, djdalpha
 
     # -------------------------------------------------------------- OpenMDAO
@@ -280,69 +283,67 @@ class SU2AeroComp(om.ExplicitComponent):
     def compute(self, inputs, outputs):
         import pysu2
 
-        warm = self.options['restart'] and os.path.exists(self._solution_file)
-        tmp_cfg = _rewrite_cfg(self.options['primal_cfg'],
-                               {'RESTART_SOL': 'YES' if warm else 'NO'})
+        warm = self.options["restart"] and os.path.exists(self._solution_file)
+        tmp_cfg = _rewrite_cfg(self.options["primal_cfg"], {"RESTART_SOL": "YES" if warm else "NO"})
         try:
             driver = pysu2.CSinglezoneDriver(tmp_cfg, 1, self.comm)
         finally:
             os.unlink(tmp_cfg)
 
-        self._apply_surface(driver, inputs['x_aero'])
-        driver.SetFarFieldAoA(float(inputs['alpha'][0]))  # DEGREES
+        self._apply_surface(driver, inputs["x_aero"])
+        driver.SetFarFieldAoA(float(inputs["alpha"][0]))  # DEGREES
         driver.StartSolver()
 
-        cl = driver.GetOutputValue('LIFT')
-        cd = driver.GetOutputValue('DRAG')
-        cm = driver.GetOutputValue(self.options['moment_key'])
+        cl = driver.GetOutputValue("LIFT")
+        cd = driver.GetOutputValue("DRAG")
+        cm = driver.GetOutputValue(self.options["moment_key"])
         failure = self._primal_failure(driver, cl, cd)
         # The moment failure path retains _primal_failure's established
         # C_L/C_D call untouched, so C_M has an adjacent additive guard.
         if math.isnan(cm):
-            failure = f'NaN coefficient (C_M={cm})'
+            failure = f"NaN coefficient (C_M={cm})"
         driver.Finalize()
         if failure:
-            raise om.AnalysisError(f'SU2 primal failed: {failure}')
+            raise om.AnalysisError(f"SU2 primal failed: {failure}")
 
         self._sync_solution()
         self._cl, self._cd = cl, cd
-        outputs['C_L'] = cl
-        outputs['C_D'] = cd
-        outputs['C_M'] = cm
+        outputs["C_L"] = cl
+        outputs["C_D"] = cd
+        outputs["C_M"] = cm
 
     def compute_jacvec_product(self, inputs, d_inputs, d_outputs, mode):
-        assert mode == 'rev', \
-            'SU2AeroComp is reverse-mode only (one adjoint solve per functional)'
+        assert mode == "rev", "SU2AeroComp is reverse-mode only (one adjoint solve per functional)"
         if self._cl is None:
-            raise RuntimeError('compute() must run before compute_jacvec_product '
-                               '(the angle-of-attack force projection needs converged C_L/C_D)')
+            raise RuntimeError(
+                "compute() must run before compute_jacvec_product "
+                "(the angle-of-attack force projection needs converged C_L/C_D)"
+            )
         if not os.path.exists(self._solution_file):
-            raise FileNotFoundError(
-                f'No {self._solution_file} — the adjoint reads the converged '
-                f'primal solution')
+            raise FileNotFoundError(f"No {self._solution_file} — the adjoint reads the converged primal solution")
 
-        for objective, name in (('DRAG', 'C_D'), ('LIFT', 'C_L')):
+        for objective, name in (("DRAG", "C_D"), ("LIFT", "C_L")):
             if name not in d_outputs:
                 continue
             seed = float(d_outputs[name][0])
             if seed == 0.0:
                 continue
             djdx, djdalpha = self._run_adjoint(objective, inputs)
-            if 'x_aero' in d_inputs:
-                d_inputs['x_aero'] += seed * djdx
-            if 'alpha' in d_inputs:
-                d_inputs['alpha'] += seed * djdalpha
+            if "x_aero" in d_inputs:
+                d_inputs["x_aero"] += seed * djdx
+            if "alpha" in d_inputs:
+                d_inputs["alpha"] += seed * djdalpha
 
         # Kept as an additive loop so the C_L/C_D objective tuple and
         # its established reverse path remain unchanged.
-        for objective, name in ((self.options['moment_key'], 'C_M'),):
+        for objective, name in ((self.options["moment_key"], "C_M"),):
             if name not in d_outputs:
                 continue
             seed = float(d_outputs[name][0])
             if seed == 0.0:
                 continue
             djdx, djdalpha = self._run_adjoint(objective, inputs)
-            if 'x_aero' in d_inputs:
-                d_inputs['x_aero'] += seed * djdx
-            if 'alpha' in d_inputs:
-                d_inputs['alpha'] += seed * djdalpha
+            if "x_aero" in d_inputs:
+                d_inputs["x_aero"] += seed * djdx
+            if "alpha" in d_inputs:
+                d_inputs["alpha"] += seed * djdalpha

@@ -3,8 +3,8 @@ sensitivity, rank reduction, and alpha projection.
 
 Pure functions over a pysu2/pysu2ad driver and a ``gid -> x_aero position`` map, so
 stub drivers can test them and the remesh path can pass its own new-mesh map.
-``seam_comp.py`` delegates here. The frozen
-``aero_comp.py`` keeps its own copy, and ``bidir_comp.py`` inherits that copy.
+``response_comp.py`` delegates here. The frozen
+``aero_comp.py`` keeps its own copy.
 
 x_aero layout: wall nodes sorted by mesh-global index, coordinates interleaved
 ``[x0, y0, (z0), x1, ...]``, identical on every rank and independent of partitioning.
@@ -19,7 +19,8 @@ try:
 except ImportError:
     MPI = None
 
-#: SENS_AOA is per radian; alpha is carried in degrees.
+#: SENS_AOA is per degree (SU2 converts it, CAdjFlowCompOutput.cpp:213); alpha is
+#: carried in degrees.
 DEG = math.pi / 180.0
 
 
@@ -78,9 +79,10 @@ def reference_surface(driver, comm, names, source):
     missing = [n for n in names if n not in found]
     if missing:
         raise RuntimeError(
-            f'wall marker(s) {missing} resolve on no rank in {source}. '
-            f'The mesh has {all_markers}. A marker that resolves nowhere yields '
-            f'an empty surface rather than an error, so this raises instead.')
+            f"wall marker(s) {missing} resolve on no rank in {source}. "
+            f"The mesh has {all_markers}. A marker that resolves nowhere yields "
+            f"an empty surface rather than an error, so this raises instead."
+        )
 
     gid_order = sorted(merged)
     x_ref = np.array([c for gid in gid_order for c in merged[gid]])
@@ -97,8 +99,7 @@ def apply_displacements(driver, markers, x_aero, x_ref, gid_pos, ndim):
         for iv in range(n_vertex):
             gid = driver.GetNodeGlobalIndex(driver.GetMarkerNode(marker_id, iv))
             pos = gid_pos[gid]
-            disp = tuple(float(x_aero[ndim * pos + d] - x_ref[ndim * pos + d])
-                         for d in range(ndim))
+            disp = tuple(float(x_aero[ndim * pos + d] - x_ref[ndim * pos + d]) for d in range(ndim))
             driver.SetMarkerCustomDisplacement(marker_id, iv, disp)
 
 
@@ -126,6 +127,29 @@ def read_sensitivities(driver, markers, gid_pos, ndim, size, skip_unmapped=False
     return djdx
 
 
+def read_wall_loads(driver, markers, gid_pos):
+    """Owned wall nodes once each: ``(positions, loads)``, loads ``(n, 2)`` in newtons.
+
+    ``GetMarkerFlowLoad`` is dimensional (pressure plus viscous) and zero on halo
+    vertices; the ownership test keeps the later explicit sensitivity term to one
+    contribution per global id.
+    """
+    positions, loads, seen = [], [], set()
+    for marker_id, n_vertex in markers:
+        for iv in range(n_vertex):
+            i_point = driver.GetMarkerNode(marker_id, iv)
+            if not driver.GetNodeDomain(i_point):
+                continue
+            gid = driver.GetNodeGlobalIndex(i_point)
+            if gid in seen:
+                continue
+            seen.add(gid)
+            load = driver.GetMarkerFlowLoad(marker_id, iv)
+            positions.append(gid_pos[gid])
+            loads.append((float(load[0]), float(load[1])))
+    return np.array(positions, dtype=int), np.array(loads, dtype=float).reshape(-1, 2)
+
+
 def reduce(comm, local):
     """Sum the owned-vertex rows across ranks, in place; identical on every rank."""
     comm.Allreduce(MPI.IN_PLACE, local, op=MPI.SUM)
@@ -141,12 +165,20 @@ def project_alpha(objective, sens_aoa, cl, cd, moment_key):
     """
     if moment_key is not None and objective == moment_key:
         return sens_aoa
-    if objective == 'DRAG':
+    if objective == "DRAG":
         return sens_aoa + cl * DEG
-    if objective == 'EFFICIENCY':
+    if objective == "EFFICIENCY":
         return sens_aoa - (1.0 + (cl / cd) ** 2) * DEG
     return sens_aoa - cd * DEG
 
 
-__all__ = ['local_markers', 'reference_surface', 'apply_displacements',
-           'read_sensitivities', 'reduce', 'project_alpha', 'DEG']
+__all__ = [
+    "local_markers",
+    "reference_surface",
+    "apply_displacements",
+    "read_sensitivities",
+    "read_wall_loads",
+    "reduce",
+    "project_alpha",
+    "DEG",
+]

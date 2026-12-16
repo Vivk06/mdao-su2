@@ -1,0 +1,17 @@
+# Test-fixture recipe for the RAE 2822 FFD boxes; no mesh is generated from it.
+# Source: rae2822_unstr_w192_n14k.su2 (13,937 points; imported, no recorded origin, 2026-10-07) and
+# ../geom/rae2822_surface.dat were taken in as given; the FFD boxes are generated here:
+#   python run/geometry.py build --recipe tools/tests/data/rae2822/input/mesh/rae2822_unstr_mesh_recipe.toml
+
+[mesh]
+
+[mesh.ffd]
+enabled = true
+name = "ffd10"
+kind = "airfoil"
+nx = 10
+spacing = "uniform"
+zspan = 0.5
+x_bounds = [-0.01, 1.01]
+y_bounds = [-0.08, 0.08]
+le_te = [0.0, 1.0]

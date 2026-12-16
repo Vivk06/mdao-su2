@@ -1,153 +1,121 @@
-# Self-contained resolved configuration. Do not add include.
+# rae2822_rans_sa_hh: run_mission (migrated from the v0.1.0 expanded TOML; values unchanged).
 
-schema_version = 1
+include = "parent.toml"
 name = "mission_rans_sa"
-
-[case]
-name = "rae2822_rans_sa_hh"
-root = "cases/rae2822_rans_sa_hh"
-ndim = 2
-mesh = "input/mesh/mesh_RAE2822_turb.su2"
-
-[[case.boundary]]
-markers = ["AIRFOIL"]
-bc = "heatflux"
-value = 0.0
-roles = ["design", "monitor", "plot", "deform"]
-
-[[case.boundary]]
-markers = ["FARFIELD"]
-bc = "far"
-roles = []
-
-[case.reference]
-origin_moment = [0.25, 0.0, 0.0]
-length = 1.0
-area = 1.0
-
-[case.freestream]
-temperature = 288.15
-reynolds_number = "9.0E6"
-reynolds_length = 1.0
 
 [geometry]
 ffd = "ffd10"
 zspan = 0.5
 
 [geometry.ffd_files]
-ffd10 = "input/ffd/ffd_rae2822.xyz"
-ffd20 = "input/ffd/ffd_rae2822_20.xyz"
-ffd30 = "input/ffd/ffd_rae2822_30.xyz"
-ffd30cos = "input/ffd/ffd_rae2822_30_cosine.xyz"
 ffd30cosfit = "input/ffd/ffd_rae2822_30_cosine_fitted.xyz"
 
-[constraints]
-geometry = true
+[geometry.ffd_box.ffd10]
+corners = [[-0.01, -0.08, -0.5], [1.01, -0.08, -0.5], [-0.01, 0.08, -0.5], [1.01, 0.08, -0.5], [-0.01, -0.08, 0.5], [1.01, -0.08, 0.5], [-0.01, 0.08, 0.5], [1.01, 0.08, 0.5]]
+counts = [10, 2, 2]
 
-[constraints.thickness]
-stations = [[0.35, 0.1204], [0.96, 0.005], [0.99, 0.0012]]
-# explicit: an enabled block states every value it uses
-enabled = true
-axes = "chord_zspan"
-nSpan = 2
-nChord = 2
-scaled = false
-te_offset = 0.05
+[geometry.ffd_box.ffd20]
+corners = [[-0.01, -0.08, -0.5], [1.01, -0.08, -0.5], [-0.01, 0.08, -0.5], [1.01, 0.08, -0.5], [-0.01, -0.08, 0.5], [1.01, -0.08, 0.5], [-0.01, 0.08, 0.5], [1.01, 0.08, 0.5]]
+counts = [20, 2, 2]
+
+[geometry.ffd_box.ffd30]
+corners = [[-0.01, -0.08, -0.5], [1.01, -0.08, -0.5], [-0.01, 0.08, -0.5], [1.01, 0.08, -0.5], [-0.01, -0.08, 0.5], [1.01, -0.08, 0.5], [-0.01, 0.08, 0.5], [1.01, 0.08, 0.5]]
+counts = [30, 2, 2]
+
+[geometry.ffd_box.ffd30cos]
+corners = [[-0.01, -0.08, -0.5], [1.01, -0.08, -0.5], [-0.01, 0.08, -0.5], [1.01, 0.08, -0.5], [-0.01, -0.08, 0.5], [1.01, -0.08, 0.5], [-0.01, 0.08, 0.5], [1.01, 0.08, 0.5]]
+counts = [30, 2, 2]
+stations_i = [0.0, 0.009803921569, 0.013118452059, 0.023017220294, 0.039366362353, 0.061944784118, 0.090447151275, 0.124488018039, 0.163607040294, 0.207275200098, 0.254901960784, 0.305843251961, 0.35941018, 0.414878344314, 0.471497632843, 0.528502367157, 0.585121655686, 0.64058982, 0.694156748039, 0.745098039216, 0.792724799902, 0.836392959706, 0.875511981961, 0.909552848725, 0.938055215882, 0.960633637647, 0.976982779706, 0.986881547941, 0.990196078431, 1.0]
 
 [constraints.lift]
 enabled = false
 
-[mission]
-# Lift coefficient at the reference Mach, with a level-flight lift relation
-# and drag bracket across the three operating points.
-cl_at = [0.71, 0.733]
-cref = 1.0
-altitude = 0.0
-mach = [0.68, 0.71, 0.74]
-mach_tolerance = 1e-9
-level_flight = true
-bracket = 0.03
-level_scaler = 1.0
-bracket_scaler = 100.0
+[[constraints.linear]]
+name = "level_mission_m0680"
+terms = [{ point = "mission_m0680", response = "lift", coeff = 1.0 }, { point = "mission_m0710", response = "lift", coeff = -1.090181660899654 }]
+equals = 0.0
+scaler = 1.0
 
-[mission.point_defaults]
-weight = 1.0
-aoa_init = 2.7
-aoa_lower = 0.0
-aoa_upper = 5.0
+[[constraints.linear]]
+name = "level_mission_m0740"
+terms = [{ point = "mission_m0740", response = "lift", coeff = 1.0 }, { point = "mission_m0710", response = "lift", coeff = -0.9205624543462381 }]
+equals = 0.0
+scaler = 1.0
 
-[mission.atmosphere]
-gravity = 9.80665
-gas_constant = 287.05287
-gamma = 1.4
-sea_level_temperature = 288.15
-sea_level_pressure = 101325.0
-lapse_rate = 0.0065
-reference_viscosity = 1.716e-5
-reference_temperature = 273.15
-sutherland_constant = 110.4
-tropopause_altitude = 11000.0
+[[constraints.linear]]
+name = "bracket_low"
+terms = [{ point = "mission_m0680", response = "drag", coeff = 1.0 }, { point = "mission_m0710", response = "drag", coeff = -1.044117647058824 }]
+lower = 0.0
+scaler = 100.0
 
-[dv]
+[[constraints.linear]]
+name = "bracket_high"
+terms = [{ point = "mission_m0740", response = "drag", coeff = 1.0 }, { point = "mission_m0710", response = "drag", coeff = -0.9594594594594594 }]
+lower = 0.0
+scaler = 100.0
+
 [dv.shape]
 pattern = "control_point_2d"
 bound = 0.05
 scaler = 10.0
-# explicit: an enabled block states every value it uses
 enabled = true
 direction = "y"
 
 [dv.alpha]
 per_point = true
 
-[objective]
-expression = "wsum(drag)"
-scaler = 100.0
-
-[optimizer]
-name = "SLSQP"
-
 [optimizer.SLSQP]
 ACC = 1e-05
 MAXIT = 60
 IFILE = "opt_SLSQP.txt"
 
-[trim]
-enabled = true
-max_iter = 6
-tol = 0.0001
-dcl_da_init = 0.11
-# explicit: an enabled block states every value it uses
-alpha_clip = [0.0, 5.0]
-
 [execution]
-task = "run_model"
 parallel_points = false
-adjoint_restart = true
-derivative_mode = "rev"
 
 [output]
-on_exists = "fail"
 run_id = "auto"
 
-[constraints.volume]
-# explicit: an enabled block states every value it uses
-enabled = true
-le_x = 0.01
-te_x = 0.99
-nSpan = 2
-nChord = 10
-lower = 1.0
+[[points]]
+id = "mission_m0680"
+mach = 0.68
+weight = 1.0
+alpha = "design"
+aoa_init = 2.7
+aoa_lower = 0.0
+aoa_upper = 5.0
+start_cl = 0.799103157439
 
-[constraints.le_radius]
-# explicit: an enabled block states every value it uses
-enabled = true
-le_x = 0.01
-nSpan = 2
-lower = 0.8
-axis = [0.0, 1.0, 0.0]
-chord_dir = [-1.0, 0.0, 0.0]
+[points.freestream]
+temperature = 288.15
+reynolds_number = "15842244.0233"
+reynolds_length = 1.0
 
-[solver.primal]
-# explicit: an enabled block states every value it uses
-warm_start = true
+[[points]]
+id = "mission_m0710"
+mach = 0.71
+weight = 1.0
+alpha = "design"
+aoa_init = 2.7
+aoa_lower = 0.0
+aoa_upper = 5.0
+start_cl = 0.733
+
+[points.freestream]
+temperature = 288.15
+reynolds_number = "16541166.5537"
+reynolds_length = 1.0
+
+[[points]]
+id = "mission_m0740"
+mach = 0.74
+weight = 1.0
+alpha = "design"
+aoa_init = 2.7
+aoa_lower = 0.0
+aoa_upper = 5.0
+start_cl = 0.674772279036
+
+[points.freestream]
+temperature = 288.15
+reynolds_number = "17240089.0842"
+reynolds_length = 1.0

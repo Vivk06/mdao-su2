@@ -1,0 +1,18 @@
+# ADODG Case 2, Hicks-Henne, 1-cos distribution, 20 bumps per surface.
+
+include = "parent.toml"
+
+name = "adodg2_hh_1cos_opt"
+
+[geometry]
+parameterization = "hicks_henne"
+
+[dv]
+[dv.shape]
+upper_only = false
+n_dv = 20
+distribution = "1-cos"
+bump_width = 3
+bound = 0.05
+scaler = 400.0
+enabled = true

@@ -1,0 +1,87 @@
+# Recipe for the ADODG Case 1 full-airfoil Euler meshes (NACA 0012, sharp TE, transonic Euler).
+# Source: the NACA 0012 section is generated here (naca4:0012:closed); no external input.
+# Imported meshes, not built by this recipe: naca0012_unstr_w128_n24k.su2 (gmsh full mesh, generator not recorded;
+# 128-node sharp-TE wall, 50 c far field, 5e-4 c first spacing, aspect ratio <= 79) and
+# naca0012_unstr_w129_n13k_half.su2 (gmsh half mesh, script not kept; described in configs/parent_half.toml).
+#
+# w256 matches the half mesh (configs/parent_half.toml): the paper's Eq. 8
+# section with a sharp TE (naca4 closed, A4 = -0.1036), 129 cosine-spaced
+# nodes per surface including LE and TE, first height 5e-4 c, ratio 1.2,
+# near-wall block 0.024 c, far field radius 50 c about (0.5, 0) and the size
+# field min(15, max(0.005, 0.07 d)). It is an alternative full mesh to the shipped
+# 64-node-per-surface gmsh mesh that the full-airfoil tasks select in configs/parent.toml.
+# w512 halves every in-plane size, the first cell and (ratio - 1); w128 doubles them.
+# w128, w256 and w512 form a refinement family with ratio 2. The w256 and w512 meshes are the
+# v0.1.0 full129 and full257 meshes under contract names; w128 is not shipped.
+#
+# Generate a candidate (from the repository root):
+#   airfoilmesh generate --recipe cases/adodg1_naca0012_euler/input/mesh/naca0012_unstr_mesh_recipe.toml \
+#       --level <w128|w256|w512> --output-dir /tmp/adodg1_<L>_mesh
+
+[mesh]
+
+[mesh.outputs]
+airfoil = "naca0012"
+surface = "../geom/{airfoil}_surface_{level}.dat"
+mesh = "{airfoil}_{topology}_{level}_n{nodes}.su2"
+
+[mesh.airfoil]
+enabled = true
+source = "naca4:0012:closed:129"
+spacing = "cosine"
+te = "keep"
+
+[mesh.airfoil.levels.w128]
+n_points = 129
+
+[mesh.airfoil.levels.w256]
+n_points = 257
+
+[mesh.airfoil.levels.w512]
+n_points = 513
+
+# Inviscid meshes. Expect a few skewed cells where the near-wall block ends at
+# the sharp TE; inspect the airfoilmesh report of every generated file.
+[mesh.mesh2d]
+enabled = true
+# Generate once and inspect the report and mesh hash.
+bl_thickness = 0.024
+fan_angle_deg = 120.0
+fan_elements = 13
+farfield_radius = 50.0
+farfield_meshsize = 15.0
+wall_meshsize = 0.0
+wall_marker = "airfoil"
+farfield_marker = "farfield"
+farfield_center = [0.5, 0.0]
+
+# Numeric admission limits are not set; airfoilmesh reports measurements for human review.
+# min_first_cell_height_ratio = 0.5
+# max_first_cell_height_ratio = 2.0
+# min_bl_thickness_ratio = 0.5
+# max_bl_thickness_ratio = 2.0
+# max_skewness = 0.95
+# max_aspect_ratio_p99 = 40.0
+
+# Half the wall resolution of w256: every in-plane size, the first cell and
+# (ratio - 1) doubled; about half the fan elements.
+[mesh.mesh2d.levels.w128]
+first_cell_height = 1.0e-3
+growth_ratio = 1.4
+near_meshsize = 0.01
+far_growth_slope = 0.14
+fan_elements = 7
+
+[mesh.mesh2d.levels.w256]
+first_cell_height = 5.0e-4
+growth_ratio = 1.2
+near_meshsize = 0.005
+far_growth_slope = 0.07
+
+# Twice the fan elements for twice the wall resolution.
+[mesh.mesh2d.levels.w512]
+first_cell_height = 2.5e-4
+growth_ratio = 1.1
+near_meshsize = 0.0025
+far_growth_slope = 0.035
+fan_elements = 25

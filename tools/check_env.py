@@ -1,9 +1,14 @@
 """Verify all MDO stack imports, MPI runtime, and optimizer access."""
+
 # Must be set BEFORE OpenMDAO import to prevent report artifacts in CWD.
 import os
-os.environ.setdefault('OPENMDAO_REPORTS', '0')
-import sys
+
+os.environ.setdefault("OPENMDAO_REPORTS", "0")
 import importlib
+import importlib.metadata
+import json
+import sys
+from urllib.parse import unquote, urlparse
 
 REQUIRED_MODULES = [
     ("mpi4py", "MPI runtime bindings"),
@@ -13,22 +18,43 @@ REQUIRED_MODULES = [
     ("mphys", "MPhys multiphysics framework"),
     ("pygeo", "pyGeo geometry parameterization"),
     ("pyoptsparse", "pyOptSparse optimizer interface"),
-    ("prefoil", "airfoil geometry for run/mesh.py and DVGeometryCST"),
+    ("prefoil", "airfoil preparation through airfoilmesh and DVGeometryCST"),
+    ("airfoilmesh", "airfoil and mesh preparation"),
+    ("ruff", "linter and formatter run by the fast lane"),
 ]
 
 VERSION_FLOORS = {
-    "pygeo": ("1.15", "PyPI 'pygeo' is a squatted package (0.1.3). "
-              "Install the real one: pip install 'pygeo @ git+https://github.com/mdolab/pygeo.git@v1.17.0'"),
-    "pyspline": ("1.5", "PyPI 'pyspline' is a squatted package (0.0.1). "
-                 "Install the real one: clone github.com/mdolab/pyspline, pip install ."),
+    "pygeo": (
+        "1.15",
+        "PyPI 'pygeo' is a squatted package (0.1.3). "
+        "Install the real one: pip install 'pygeo @ git+https://github.com/mdolab/pygeo.git@v1.17.0'",
+    ),
+    "pyspline": (
+        "1.5",
+        "PyPI 'pyspline' is a squatted package (0.0.1). "
+        "Install the real one: clone github.com/mdolab/pyspline, pip install .",
+    ),
 }
 
 EXPECTED_OPENMPI_VERSION = "5.0.10"
 
 
 # Packages that must load from the venv; mdao_su2 and pysu2 have their own homes.
-ISOLATED_MODULES = ["numpy", "scipy", "mpi4py", "petsc4py", "openmdao", "mphys",
-                    "pygeo", "pyspline", "pyoptsparse", "prefoil"]
+ISOLATED_MODULES = [
+    "numpy",
+    "scipy",
+    "mpi4py",
+    "petsc4py",
+    "openmdao",
+    "mphys",
+    "pygeo",
+    "pyspline",
+    "pyoptsparse",
+    "prefoil",
+    "su2live",
+    "su2plot",
+    "airfoilmesh",
+]
 
 
 def _under(path, root):
@@ -36,22 +62,46 @@ def _under(path, root):
     return path == root or path.startswith(root + os.sep)
 
 
+def _editable_source(name):
+    """Configured source path of a feature installed editable in this venv."""
+    key = {"su2live": "SU2LIVE_ROOT", "su2plot": "SU2PLOT_ROOT", "airfoilmesh": "AIRFOILMESH_ROOT"}.get(name)
+    if key is None or not os.environ.get(key):
+        return None
+    try:
+        direct = json.loads(importlib.metadata.distribution(name).read_text("direct_url.json") or "{}")
+    except importlib.metadata.PackageNotFoundError, ValueError:
+        return None
+    parsed = urlparse(direct.get("url", ""))
+    if parsed.scheme != "file" or not direct.get("dir_info", {}).get("editable"):
+        return None
+    checkout = os.path.realpath(unquote(parsed.path))
+    configured = os.path.realpath(os.environ[key])
+    return os.path.join(checkout, "src") if checkout == configured else None
+
+
 def check_import_isolation():
-    """sys.path holds only the venv, the base stdlib, $SU2_RUN and src/.
+    """Allow the venv, stdlib, SU2, parent and configured editable feature sources.
 
     A PYTHONPATH entry exported by a shell startup file (another application's
     Python 2.7 site-packages, say) precedes the venv's site-packages and replaces
     its scipy or numpy; the import then fails with an unrelated-looking
     undefined-symbol error. activate.sh removes such entries.
     """
-    repo_src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     su2_run = os.environ.get("SU2_RUN", "")
     in_venv = sys.prefix != sys.base_prefix
-    results = [("python.venv", "PASS" if in_venv else "FAIL",
-                f"{sys.executable} (prefix {sys.prefix})" if in_venv else
-                f"{sys.executable} is not a venv interpreter; source activate.sh")]
+    results = [
+        (
+            "python.venv",
+            "PASS" if in_venv else "FAIL",
+            f"{sys.executable} (prefix {sys.prefix})"
+            if in_venv
+            else f"{sys.executable} is not a venv interpreter; source activate.sh",
+        )
+    ]
 
-    allowed = [sys.prefix, repo_src] + ([su2_run] if su2_run else [])
+    editable = {name: source for name in ("su2live", "su2plot", "airfoilmesh") if (source := _editable_source(name))}
+    allowed = [sys.prefix, repo_root, *editable.values()] + ([su2_run] if su2_run else [])
     foreign = []
     # sys.path[0] is the script directory (or '' for -c); PYTHONPATH follows it.
     for entry in sys.path[1:]:
@@ -65,12 +115,16 @@ def check_import_isolation():
         if os.environ.get(var):
             foreign.append(f"{var}={os.environ[var]}")
     if foreign:
-        results.append(("sys.path", "FAIL",
-                        "foreign entries " + ", ".join(foreign)
-                        + " — set by PYTHONPATH/PYTHONHOME in a shell startup file;"
-                          " open a new shell and source activate.sh"))
+        results.append(
+            (
+                "sys.path",
+                "FAIL",
+                "foreign entries " + ", ".join(foreign) + " — set by PYTHONPATH/PYTHONHOME in a shell startup file;"
+                " open a new shell and source activate.sh",
+            )
+        )
     else:
-        results.append(("sys.path", "PASS", "venv, base stdlib, $SU2_RUN and src/ only"))
+        results.append(("sys.path", "PASS", "venv, base stdlib, $SU2_RUN, parent and configured editables only"))
 
     for name in ISOLATED_MODULES:
         try:
@@ -81,6 +135,8 @@ def check_import_isolation():
         loc = getattr(mod, "__file__", None) or "?"
         if _under(loc, sys.prefix):
             results.append((name, "PASS", loc))
+        elif name in editable and _under(loc, editable[name]):
+            results.append((name, "PASS", f"editable {loc}"))
         else:
             results.append((name, "FAIL", f"loaded from {loc}, outside the venv {sys.prefix}"))
     return results
@@ -108,7 +164,7 @@ def check_versions():
             mod = importlib.import_module(mod_name)
             ver = getattr(mod, "__version__", None)
             if ver is None:
-                results.append((mod_name, "WARN", f"no __version__ attribute"))
+                results.append((mod_name, "WARN", "no __version__ attribute"))
                 continue
             if version_tuple(ver) >= version_tuple(floor):
                 results.append((mod_name, "PASS", f"v{ver} >= {floor}"))
@@ -124,12 +180,14 @@ def check_functional_probes():
 
     try:
         from pygeo import DVGeometry  # noqa: F401
+
         results.append(("pygeo.DVGeometry", "PASS", ""))
     except (ImportError, AttributeError) as e:
         results.append(("pygeo.DVGeometry", "FAIL", str(e)))
 
     try:
         from pyoptsparse import OPT
+
         OPT("SLSQP")
         results.append(("pyoptsparse.SLSQP", "PASS", ""))
     except Exception as e:
@@ -137,13 +195,19 @@ def check_functional_probes():
 
     try:
         from pyoptsparse import OPT
+
         OPT("IPOPT")
         results.append(("pyoptsparse.IPOPT", "PASS", "available"))
     except Exception:
-        results.append(("pyoptsparse.IPOPT", "WARN",
-                        "IPOPT not available — SLSQP will still work. "
-                        "To enable: set IPOPT_PREFIX and run "
-                        "pip install --no-binary cyipopt cyipopt"))
+        results.append(
+            (
+                "pyoptsparse.IPOPT",
+                "WARN",
+                "IPOPT not available — SLSQP will still work. "
+                "To enable: set IPOPT_PREFIX and run "
+                "pip install --no-binary cyipopt cyipopt",
+            )
+        )
 
     return results
 
@@ -153,45 +217,53 @@ def check_mpi_runtime():
 
     lib_version = MPI.Get_library_version()
     if "Open MPI" not in lib_version:
-        return [("MPI runtime", "FAIL",
-                 f"Expected Open MPI, got: {lib_version.splitlines()[0]}. "
-                 "Check that OPENMPI_PREFIX/lib is on LD_LIBRARY_PATH.")]
+        return [
+            (
+                "MPI runtime",
+                "FAIL",
+                f"Expected Open MPI, got: {lib_version.splitlines()[0]}. "
+                "Check that OPENMPI_PREFIX/lib is on LD_LIBRARY_PATH.",
+            )
+        ]
     version_line = lib_version.splitlines()[0]
 
     if EXPECTED_OPENMPI_VERSION not in lib_version:
-        return [("MPI runtime", "FAIL",
-                 f"Expected Open MPI {EXPECTED_OPENMPI_VERSION}, "
-                 f"got: {version_line}")]
+        return [("MPI runtime", "FAIL", f"Expected Open MPI {EXPECTED_OPENMPI_VERSION}, got: {version_line}")]
 
     return [("MPI runtime", "PASS", version_line)]
 
 
 def check_mpi4py_binding():
     """Four-layer mpi4py ABI verification."""
-    import subprocess
     import glob
+    import subprocess
 
     results = []
 
     # 1. mpi4py.__file__ is under sys.prefix
     import mpi4py
+
     if mpi4py.__file__.startswith(sys.prefix):
         results.append(("mpi4py.location", "PASS", "inside venv"))
     else:
-        results.append(("mpi4py.location", "FAIL",
-                        f"{mpi4py.__file__} is outside venv {sys.prefix} — "
-                        "the base copy is shadowing the venv copy"))
+        results.append(
+            (
+                "mpi4py.location",
+                "FAIL",
+                f"{mpi4py.__file__} is outside venv {sys.prefix} — the base copy is shadowing the venv copy",
+            )
+        )
 
     # 2. Exact version (already checked in check_mpi_runtime, but confirm here)
     from mpi4py import MPI
+
     lib_ver = MPI.Get_library_version()
     if EXPECTED_OPENMPI_VERSION in lib_ver:
-        results.append(("mpi4py.version", "PASS",
-                        f"linked to Open MPI {EXPECTED_OPENMPI_VERSION}"))
+        results.append(("mpi4py.version", "PASS", f"linked to Open MPI {EXPECTED_OPENMPI_VERSION}"))
     else:
-        results.append(("mpi4py.version", "FAIL",
-                        f"linked to {lib_ver.splitlines()[0]}, "
-                        f"expected {EXPECTED_OPENMPI_VERSION}"))
+        results.append(
+            ("mpi4py.version", "FAIL", f"linked to {lib_ver.splitlines()[0]}, expected {EXPECTED_OPENMPI_VERSION}")
+        )
 
     # 3. ldd with IPOPT_LIBRARY_PATH cleared resolves inside $OPENMPI_PREFIX
     openmpi_prefix = os.environ.get("OPENMPI_PREFIX", "")
@@ -201,26 +273,22 @@ def check_mpi4py_binding():
         env = dict(os.environ)
         env.pop("IPOPT_LIBRARY_PATH", None)
         try:
-            ldd_out = subprocess.check_output(
-                ["ldd", mpi_sos[0]], env=env, text=True, stderr=subprocess.DEVNULL)
-            libmpi_lines = [l for l in ldd_out.splitlines()
-                            if "libmpi.so" in l and "=>" in l]
+            ldd_out = subprocess.check_output(["ldd", mpi_sos[0]], env=env, text=True, stderr=subprocess.DEVNULL)
+            libmpi_lines = [ln for ln in ldd_out.splitlines() if "libmpi.so" in ln and "=>" in ln]
             if libmpi_lines:
                 resolved = libmpi_lines[0].split("=>")[1].split("(")[0].strip()
                 if resolved.startswith(openmpi_prefix):
-                    results.append(("mpi4py.rpath", "PASS",
-                                    f"libmpi.so -> {resolved}"))
+                    results.append(("mpi4py.rpath", "PASS", f"libmpi.so -> {resolved}"))
                 else:
-                    results.append(("mpi4py.rpath", "FAIL",
-                                    f"libmpi.so -> {resolved}, "
-                                    f"expected inside {openmpi_prefix}"))
+                    results.append(
+                        ("mpi4py.rpath", "FAIL", f"libmpi.so -> {resolved}, expected inside {openmpi_prefix}")
+                    )
             else:
                 results.append(("mpi4py.rpath", "WARN", "no libmpi.so in ldd output"))
-        except (subprocess.CalledProcessError, FileNotFoundError):
+        except subprocess.CalledProcessError, FileNotFoundError:
             results.append(("mpi4py.rpath", "WARN", "ldd check failed"))
     else:
-        results.append(("mpi4py.rpath", "SKIP",
-                        "OPENMPI_PREFIX not set or MPI .so not found"))
+        results.append(("mpi4py.rpath", "SKIP", "OPENMPI_PREFIX not set or MPI .so not found"))
 
     # 4. mpi4py and _pysu2.so share the same libmpi realpath
     su2_run = os.environ.get("SU2_RUN", "")
@@ -230,45 +298,35 @@ def check_mpi4py_binding():
             env = dict(os.environ)
             env.pop("IPOPT_LIBRARY_PATH", None)
             try:
-                ldd_m = subprocess.check_output(
-                    ["ldd", mpi_sos[0]], env=env, text=True, stderr=subprocess.DEVNULL)
-                ldd_s = subprocess.check_output(
-                    ["ldd", pysu2_sos[0]], env=env, text=True, stderr=subprocess.DEVNULL)
-                m_lines = [l for l in ldd_m.splitlines()
-                           if "libmpi.so" in l and "=>" in l]
-                s_lines = [l for l in ldd_s.splitlines()
-                           if "libmpi.so" in l and "=>" in l]
+                ldd_m = subprocess.check_output(["ldd", mpi_sos[0]], env=env, text=True, stderr=subprocess.DEVNULL)
+                ldd_s = subprocess.check_output(["ldd", pysu2_sos[0]], env=env, text=True, stderr=subprocess.DEVNULL)
+                m_lines = [ln for ln in ldd_m.splitlines() if "libmpi.so" in ln and "=>" in ln]
+                s_lines = [ln for ln in ldd_s.splitlines() if "libmpi.so" in ln and "=>" in ln]
                 if m_lines and s_lines:
-                    m_real = os.path.realpath(
-                        m_lines[0].split("=>")[1].split("(")[0].strip())
-                    s_real = os.path.realpath(
-                        s_lines[0].split("=>")[1].split("(")[0].strip())
+                    m_real = os.path.realpath(m_lines[0].split("=>")[1].split("(")[0].strip())
+                    s_real = os.path.realpath(s_lines[0].split("=>")[1].split("(")[0].strip())
                     if m_real == s_real:
-                        results.append(("mpi4py._pysu2.coresidency", "PASS",
-                                        f"both -> {m_real}"))
+                        results.append(("mpi4py._pysu2.coresidency", "PASS", f"both -> {m_real}"))
                     else:
-                        results.append(("mpi4py._pysu2.coresidency", "FAIL",
-                                        f"mpi4py -> {m_real}, _pysu2.so -> {s_real}"))
+                        results.append(
+                            ("mpi4py._pysu2.coresidency", "FAIL", f"mpi4py -> {m_real}, _pysu2.so -> {s_real}")
+                        )
                 else:
-                    results.append(("mpi4py._pysu2.coresidency", "WARN",
-                                    "libmpi.so not in ldd output"))
-            except (subprocess.CalledProcessError, FileNotFoundError):
-                results.append(("mpi4py._pysu2.coresidency", "WARN",
-                                "ldd check failed"))
+                    results.append(("mpi4py._pysu2.coresidency", "WARN", "libmpi.so not in ldd output"))
+            except subprocess.CalledProcessError, FileNotFoundError:
+                results.append(("mpi4py._pysu2.coresidency", "WARN", "ldd check failed"))
         else:
-            results.append(("mpi4py._pysu2.coresidency", "SKIP",
-                            "_pysu2.so not found"))
+            results.append(("mpi4py._pysu2.coresidency", "SKIP", "_pysu2.so not found"))
     else:
-        results.append(("mpi4py._pysu2.coresidency", "SKIP",
-                        "SU2_RUN not set"))
+        results.append(("mpi4py._pysu2.coresidency", "SKIP", "SU2_RUN not set"))
 
     return results
 
 
 def check_cyipopt_binding():
     """Verify cyipopt resolves libipopt via RPATH, not env vars."""
-    import subprocess
     import glob
+    import subprocess
     import sysconfig
 
     results = []
@@ -289,23 +347,17 @@ def check_cyipopt_binding():
     env.pop("IPOPT_LIBRARY_PATH", None)
     env.pop("LD_LIBRARY_PATH", None)
     try:
-        ldd_out = subprocess.check_output(
-            ["ldd", cyipopt_sos[0]], env=env, text=True, stderr=subprocess.DEVNULL)
-        ipopt_lines = [l for l in ldd_out.splitlines()
-                       if "libipopt" in l and "=>" in l]
+        ldd_out = subprocess.check_output(["ldd", cyipopt_sos[0]], env=env, text=True, stderr=subprocess.DEVNULL)
+        ipopt_lines = [ln for ln in ldd_out.splitlines() if "libipopt" in ln and "=>" in ln]
         if ipopt_lines:
             resolved = ipopt_lines[0].split("=>")[1].split("(")[0].strip()
             if resolved.startswith(ipopt_prefix):
-                results.append(("cyipopt.rpath", "PASS",
-                                f"libipopt -> {resolved}"))
+                results.append(("cyipopt.rpath", "PASS", f"libipopt -> {resolved}"))
             else:
-                results.append(("cyipopt.rpath", "FAIL",
-                                f"libipopt -> {resolved}, "
-                                f"expected inside {ipopt_prefix}"))
+                results.append(("cyipopt.rpath", "FAIL", f"libipopt -> {resolved}, expected inside {ipopt_prefix}"))
         else:
-            results.append(("cyipopt.rpath", "WARN",
-                            "no libipopt in ldd output"))
-    except (subprocess.CalledProcessError, FileNotFoundError):
+            results.append(("cyipopt.rpath", "WARN", "no libipopt in ldd output"))
+    except subprocess.CalledProcessError, FileNotFoundError:
         results.append(("cyipopt.rpath", "WARN", "ldd check failed"))
 
     return results
@@ -313,9 +365,9 @@ def check_cyipopt_binding():
 
 def check_mpi_abi_preflight():
     """Pre-import ldd check: all MPI-linked .so must resolve to $OPENMPI_PREFIX's libmpi."""
-    import subprocess
     import glob
     import importlib.util
+    import subprocess
 
     results = []
     openmpi_prefix = os.environ.get("OPENMPI_PREFIX", "")
@@ -326,13 +378,12 @@ def check_mpi_abi_preflight():
         """Shared objects shipped by a module, located WITHOUT importing it."""
         try:
             spec = importlib.util.find_spec(mod_name)
-        except (ImportError, ValueError):
+        except ImportError, ValueError:
             return []
         if spec is None or not spec.origin:
             return []
         root = os.path.dirname(spec.origin)
-        return (glob.glob(os.path.join(root, "*.so"))
-                + glob.glob(os.path.join(root, "lib", "*.so*")))
+        return glob.glob(os.path.join(root, "*.so")) + glob.glob(os.path.join(root, "lib", "*.so*"))
 
     targets = []
     for mod in ("mpi4py", "petsc4py", "petsc"):
@@ -348,9 +399,8 @@ def check_mpi_abi_preflight():
     checked = 0
     for owner, so in targets:
         try:
-            ldd_out = subprocess.check_output(
-                ["ldd", so], env=env, text=True, stderr=subprocess.DEVNULL)
-        except (subprocess.CalledProcessError, FileNotFoundError):
+            ldd_out = subprocess.check_output(["ldd", so], env=env, text=True, stderr=subprocess.DEVNULL)
+        except subprocess.CalledProcessError, FileNotFoundError:
             continue
         for line in ldd_out.splitlines():
             if "libmpi.so" not in line or "=>" not in line:
@@ -366,19 +416,17 @@ def check_mpi_abi_preflight():
 
     if bad:
         for owner, so, resolved in bad:
-            results.append((f"mpi.abi.{owner}", "FAIL",
-                            f"{so} -> {resolved} (outside {openmpi_prefix})"))
+            results.append((f"mpi.abi.{owner}", "FAIL", f"{so} -> {resolved} (outside {openmpi_prefix})"))
     elif checked:
-        results.append(("mpi.abi.preflight", "PASS",
-                        f"{checked} MPI-linked libraries all use {openmpi_prefix}"))
+        results.append(("mpi.abi.preflight", "PASS", f"{checked} MPI-linked libraries all use {openmpi_prefix}"))
     else:
         results.append(("mpi.abi.preflight", "WARN", "no MPI-linked libraries found"))
     return results
 
 
 def check_mpi_allreduce():
-    from mpi4py import MPI
     import numpy as np
+    from mpi4py import MPI
 
     comm = MPI.COMM_WORLD
     rank = comm.Get_rank()
@@ -418,8 +466,7 @@ def abi_only():
     results = check_mpi_abi_preflight()
     print_table("MPI ABI Preflight", results)
     if any(s == "FAIL" for _, s, _ in results):
-        print("  Rebuild the offending package against "
-              f"$OPENMPI_PREFIX ({os.environ.get('OPENMPI_PREFIX', '?')}).")
+        print(f"  Rebuild the offending package against $OPENMPI_PREFIX ({os.environ.get('OPENMPI_PREFIX', '?')}).")
         return 1
     return 0
 
@@ -438,6 +485,7 @@ def main():
         sys.exit(isolation_only())
 
     from mpi4py import MPI
+
     rank = MPI.COMM_WORLD.Get_rank()
 
     all_results = []
@@ -449,14 +497,11 @@ def main():
     all_results.extend([(n, "", s, d) for n, s, d in abi_results])
     if any(s == "FAIL" for _, s, _ in abi_results):
         if rank == 0:
-            print("  A library is built against a different Open MPI than "
-                  f"{os.environ.get('OPENMPI_PREFIX', '?')}.")
-            print("  Importing it would abort this rank, so the remaining checks "
-                  "are skipped.")
-            print("  Rebuild the offending package against $OPENMPI_PREFIX — for "
-                  "petsc/petsc4py:")
+            print(f"  A library is built against a different Open MPI than {os.environ.get('OPENMPI_PREFIX', '?')}.")
+            print("  Importing it would abort this rank, so the remaining checks are skipped.")
+            print("  Rebuild the offending package against $OPENMPI_PREFIX — for petsc/petsc4py:")
             print("      pip uninstall -y petsc petsc4py")
-            print("      export PETSC_CONFIGURE_OPTIONS=\"--with-mpi-dir=$OPENMPI_PREFIX\"")
+            print('      export PETSC_CONFIGURE_OPTIONS="--with-mpi-dir=$OPENMPI_PREFIX"')
             print("      pip install --no-cache-dir petsc && \\")
             print("        PETSC_DIR=$(python3 -c 'import petsc,os;print(os.path.dirname(petsc.__file__))') \\")
             print("        pip install --no-cache-dir petsc4py")

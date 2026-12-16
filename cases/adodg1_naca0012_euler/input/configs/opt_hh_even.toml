@@ -1,0 +1,18 @@
+# ADODG Case 1, Hicks-Henne, even distribution, bump width 8, 20 upper-surface variables (half model).
+
+include = "parent_half.toml"
+
+name = "adodg1_hh_even_opt"
+
+[geometry]
+parameterization = "hicks_henne"
+
+[dv]
+[dv.shape]
+upper_only = true
+n_dv = 20
+distribution = "even"
+bump_width = 8
+bound = 0.05
+enabled = true
+scaler = "auto"

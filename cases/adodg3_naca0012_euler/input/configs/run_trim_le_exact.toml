@@ -1,0 +1,26 @@
+# ADODG Case 3 baseline: trim the untwisted wing to C_L = 0.375.
+
+schema_version = 1
+include = "parent.toml"
+name = "adodg3_trim_le_exact"
+
+[case]
+mesh = "input/mesh/naca0012_tet_w40k_n241k.su2"
+
+[trim]
+enabled = true
+max_iter = 8
+tol = 1.0e-5
+dcl_da_init = 0.082
+alpha_clip = [2.0, 7.0]
+
+[solver.numerics]
+conv_method_flow = "JST"
+muscl_flow = "NO"
+jst_sensor_coeff = "( 0.5, 0.02 )"
+
+[execution]
+task = "trim"
+
+[output]
+run_id = "jst_k4_002_trim_le_exact"
